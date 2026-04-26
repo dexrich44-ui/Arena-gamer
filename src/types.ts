@@ -1,6 +1,6 @@
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
 export type PaymentMethod = 'cash' | 'express';
-export type Category = 'teclado' | 'mouse';
+export type Category = 'teclado' | 'mouse' | 'controle';
 
 export interface Product {
   id: string;

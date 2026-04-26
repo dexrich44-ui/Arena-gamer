@@ -1,67 +1,120 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 1. GLOBAL HELPERS
-    function isSignedIn() { return request.auth != null; }
-    function isEmailVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
-    function isAdmin() { return isEmailVerified() && request.auth.token.email == 'wydex83@gmail.com'; }
-    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
-    
-    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
-    function incoming() { return request.resource.data; }
-    function existing() { return resource.data; }
-
-    // 2. CATCH-ALL DENY
+    // ==========================================
+    // 0. GLOBAL SAFETY NET
+    // ==========================================
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // 3. PRODUCTS
-    match /products/{productId} {
-      function isValidProduct(p) {
-        return p.name is string && p.name.size() > 0 && p.name.size() < 100 &&
-               p.price is number && p.price >= 0 &&
-               p.category in ['teclado', 'mouse'] &&
-               p.stock is number && p.stock >= 0;
-      }
-      
-      allow read: if true; // Everyone can see products
-      allow create: if isAdmin() && isValidProduct(incoming());
-      allow update: if isAdmin() && isValidProduct(incoming()) && (
-        // Any admin update must be valid
-        incoming().diff(existing()).affectedKeys().hasAny(['name', 'price', 'description', 'stock', 'image', 'category'])
-      );
-      allow delete: if isAdmin();
-    }
-
-    // 4. ORDERS
-    match /orders/{orderId} {
-      function isValidOrder(o) {
-        return o.customerName is string && o.customerName.size() > 0 && o.customerName.size() < 100 &&
-               o.phone is string && o.phone.size() >= 8 && o.phone.size() < 20 &&
-               o.total is number && o.total >= 0 &&
-               o.deliveryDate is string && o.deliveryDate.size() > 0 &&
-               o.deliverySlot in ['09h-12h', '14h-18h'] &&
-               o.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
-      }
-
-      allow create: if isValidOrder(incoming()) && incoming().status == 'pending';
-      allow read: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
-      allow update: if isAdmin() && isValidOrder(incoming()) && (
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-      );
-      allow delete: if isAdmin();
-    }
-
-    // 5. USERS
-    match /users/{userId} {
-      allow read, write: if isOwner(userId) || isAdmin();
+    // ==========================================
+    // 1. GLOBAL HELPERS (PRIMITIVES)
+    // ==========================================
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    
+    // Hardened Admin Check: Trusted document + fallback for bootstrapped developer
+    function isAdmin() { 
+      return isSignedIn() && (
+        request.auth.token.email == 'wydex83@gmail.com' || 
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      ); 
     }
     
-    // 6. SLOTS (For atomic availability checks)
-    match /slots/{slotId} {
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    
+    // Path variable hardening
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // ==========================================
+    // 2. ENTITY SPECIFIC RULES
+    // ==========================================
+
+    // --- PRODUCTS ---
+    match /products/{productId} {
+      function isValidProduct(p) {
+        return p.name is string && p.name.size() > 0 && p.name.size() <= 120 &&
+               p.description is string && p.description.size() <= 600 &&
+               p.price is number && p.price >= 0 && p.price < 1000000 &&
+               p.category in ['teclado', 'mouse', 'controle'] &&
+               p.image is string && p.image.size() <= 1200 &&
+               p.stock is number && p.stock >= 0 && p.stock < 10000 &&
+               p.createdAt is number;
+      }
+      
       allow read: if true;
-      allow write: if isAdmin(); // Only admin manages slots directly, or logic in orders
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && (
+        // Action: General Content Edit
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'price', 'category', 'image', 'stock'])
+      );
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // --- ORDERS ---
+    match /orders/{orderId} {
+      function isValidOrder(o) {
+        return o.customerName is string && o.customerName.size() > 0 && o.customerName.size() <= 100 &&
+               o.phone is string && o.phone.size() >= 8 && o.phone.size() <= 25 &&
+               o.total is number && o.total >= 0 && o.total < 10000000 &&
+               o.deliveryDate is string && o.deliveryDate.size() > 0 && o.deliveryDate.size() <= 60 &&
+               o.deliverySlot in ['09h-12h', '14h-18h'] &&
+               o.paymentMethod in ['cash', 'express'] &&
+               o.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
+               o.neighborhood is string && o.neighborhood.size() <= 120 &&
+               o.city is string && o.city.size() <= 120 &&
+               o.createdAt is number;
+      }
+
+      // Guest or Auth User can create (Arena allowing anonymous checkouts)
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) && 
+                    incoming().status == 'pending' &&
+                    (incoming().userId == null || (isSignedIn() && incoming().userId == request.auth.uid));
+      
+      // Secure List Access: Forces client to filter by userId or fail
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      
+      allow update: if isValidId(orderId) && (
+        // Action: Admin Status Transition
+        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'deliverySlot', 'deliveryDate'])) ||
+        // Action: User Cancellation
+        (isOwner(existing().userId) && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // --- USERS ---
+    match /users/{userId} {
+      function isValidUser(u) {
+        return u.email is string && u.email.size() <= 255 &&
+               u.role in ['user', 'admin'];
+      }
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(incoming()) && incoming().role == 'user';
+      allow update: if (isOwner(userId) || isAdmin()) && isValidUser(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+      );
+    }
+
+    // --- ADMINS ---
+    match /admins/{adminUid} {
+      // Identity isolation
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == adminUid);
+      allow write: if false; 
+    }
+
+    // --- SLOTS (Availability) ---
+    match /slots/{slotId} {
+      function isValidSlot(s) {
+        return s.date is string && s.date.size() <= 60 &&
+               s.slot is string && s.slot.size() <= 60;
+      }
+      allow read: if true;
+      allow write: if isAdmin() && isValidId(slotId) && isValidSlot(incoming());
     }
   }
 }

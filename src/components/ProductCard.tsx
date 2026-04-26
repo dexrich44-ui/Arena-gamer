@@ -1,6 +1,6 @@
-import React from 'react';
-import { ShoppingCart, Package } from "lucide-react";
-import { motion } from "motion/react";
+import React, { useState } from 'react';
+import { ShoppingCart, Package, Share2, CheckCircle2 } from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
 import { Product } from "../types";
 
 interface ProductCardProps {
@@ -9,6 +9,33 @@ interface ProductCardProps {
 }
 
 const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleShare = async () => {
+    const shareData = {
+      title: product.name,
+      text: `Olha só esse hardware na Arena Gamer: ${product.name} - R$ ${product.price.toFixed(2)}`,
+      url: window.location.href,
+    };
+
+    if (navigator.share) {
+      try {
+        await navigator.share(shareData);
+      } catch (err) {
+        console.error('Error sharing', err);
+      }
+    } else {
+      // Fallback: Copy to clipboard
+      try {
+        await navigator.clipboard.writeText(`${shareData.text}\n${shareData.url}`);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      } catch (err) {
+        console.error('Error copying', err);
+      }
+    }
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -26,6 +53,15 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart }) => {
         <div className="absolute top-2 left-2 bg-gamer-accent text-black text-[9px] font-black px-2 py-0.5 rounded shadow-lg">
           {product.category.toUpperCase()}
         </div>
+
+        <button
+          onClick={handleShare}
+          className="absolute top-2 right-10 bg-zinc-950/80 p-1.5 rounded-full text-zinc-400 hover:text-gamer-accent border border-zinc-800 transition-colors backdrop-blur-sm"
+          title="Compartilhar"
+        >
+          {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-green-500" /> : <Share2 className="w-3.5 h-3.5" />}
+        </button>
+
         {product.stock <= 3 && product.stock > 0 && (
           <div className="absolute top-2 right-2 bg-gamer-red text-white text-[9px] font-black px-2 py-0.5 rounded animate-pulse">
             LOW STOCK

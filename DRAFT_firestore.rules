@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ==========================================
+    // 0. GLOBAL SAFETY NET
+    // ==========================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==========================================
+    // 1. GLOBAL HELPERS (PRIMITIVES)
+    // ==========================================
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    // Auth tokens NEVER contain custom claims. Roles must be explicitly looked up.
+    function isAdmin() { return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // ==========================================
+    // 2. ENTITY SPECIFIC RULES
+    // ==========================================
+
+    // --- PRODUCTS ---
+    match /products/{productId} {
+      function isValidProduct(p) {
+        return p.name is string && p.name.size() > 0 && p.name.size() <= 100 &&
+               p.description is string && p.description.size() <= 500 &&
+               p.price is number && p.price >= 0 &&
+               p.category in ['teclado', 'mouse', 'controle'] &&
+               p.image is string && p.image.size() <= 1000 &&
+               p.stock is number && p.stock >= 0 &&
+               p.createdAt is number;
+      }
+      
+      allow read: if true;
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'price', 'category', 'image', 'stock'])
+      );
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // --- ORDERS ---
+    match /orders/{orderId} {
+      function isValidOrder(o) {
+        return o.customerName is string && o.customerName.size() > 0 && o.customerName.size() <= 100 &&
+               o.phone is string && o.phone.size() >= 8 && o.phone.size() <= 20 &&
+               o.total is number && o.total >= 0 &&
+               o.deliveryDate is string && o.deliveryDate.size() > 0 && o.deliveryDate.size() <= 50 &&
+               o.deliverySlot in ['09h-12h', '14h-18h'] &&
+               o.paymentMethod in ['cash', 'express'] &&
+               o.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
+               o.neighborhood is string && o.neighborhood.size() <= 100 &&
+               o.city is string && o.city.size() <= 100 &&
+               o.createdAt is number;
+      }
+
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) && 
+                    incoming().status == 'pending' &&
+                    (incoming().userId == null || (isSignedIn() && incoming().userId == request.auth.uid));
+      
+      // Secure List Access: Rule evaluates resource.data
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      
+      allow update: if isValidId(orderId) && (
+        // Admin action: Change status
+        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+        // User action: Cancel own pending order
+        (isOwner(existing().userId) && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // --- USERS ---
+    match /users/{userId} {
+      function isValidUser(u) {
+        return u.email is string && u.email.size() <= 255 &&
+               u.role in ['user', 'admin'];
+      }
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(incoming()) && incoming().role == 'user';
+      allow update: if (isOwner(userId) || isAdmin()) && isValidUser(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+      );
+    }
+
+    // --- ADMINS ---
+    match /admins/{adminUid} {
+      allow read: if isSignedIn(); // Basic read for app check
+      allow write: if false; // Only manageable via Firebase Console or special script
+    }
+
+    // --- SLOTS ---
+    match /slots/{slotId} {
+      function isValidSlot(s) {
+        return s.date is string && s.date.size() <= 50 &&
+               s.slot is string && s.slot.size() <= 50;
+      }
+      allow read: if true;
+      allow write: if isAdmin() && isValidId(slotId) && isValidSlot(incoming());
+    }
+  }
+}

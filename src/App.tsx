@@ -41,6 +41,8 @@ import {
   Keyboard, 
   LayoutDashboard, 
   ChevronRight,
+  AlertTriangle,
+  CheckCircle2,
   Package,
   Trash2,
   X
@@ -56,10 +58,25 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(() => {
     return localStorage.getItem('arena_admin_auth') === 'true';
   });
-  const [currentPage, setCurrentPage] = useState<'home' | 'admin' | 'admin-login'>('home');
+  const [currentPage, setCurrentPage] = useState<'home' | 'admin' | 'admin-login' | 'history'>('home');
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<Category | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [storePage, setStorePage] = useState(1);
+  const STORE_ITEMS_PER_PAGE = 8;
+
+  // Reset pagination on filter change
+  useEffect(() => {
+    setStorePage(1);
+  }, [categoryFilter, searchQuery]);
+
+  // Auto-lock admin area when leaving to home
+  useEffect(() => {
+    if (currentPage === 'home' && isAdmin) {
+      setIsAdmin(false);
+      localStorage.removeItem('arena_admin_auth');
+    }
+  }, [currentPage, isAdmin]);
 
   // Auth Listener
   useEffect(() => {
@@ -175,7 +192,7 @@ export default function App() {
       setIsCartOpen(false);
       alert('Pedido realizado com sucesso! Aguarde nossa confirmação via WhatsApp.');
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.CREATE, 'orders');
       alert('Erro ao processar pedido. Tente novamente.');
     }
   };
@@ -233,6 +250,15 @@ export default function App() {
         image: "https://images.unsplash.com/photo-1595225476474-87563907a212?q=80&w=600&auto=format&fit=crop",
         stock: 5,
         createdAt: Date.now()
+      },
+      {
+        name: "Controle DualSense PS5",
+        description: "Haptic feedback, gatilhos adaptáveis, cor branca original.",
+        price: 499.90,
+        category: "controle" as Category,
+        image: "https://images.unsplash.com/photo-1621259182978-fbf93132d53d?q=80&w=600&auto=format&fit=crop",
+        stock: 8,
+        createdAt: Date.now()
       }
     ];
 
@@ -263,6 +289,15 @@ export default function App() {
     }
   };
 
+  const handleLogin = async () => {
+    try {
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+    } catch (err) {
+      console.error("Login failed:", err);
+    }
+  };
+
   return (
     <div className="flex flex-col h-screen bg-gamer-black overflow-hidden select-none">
       <div id="recaptcha-container"></div>
@@ -271,6 +306,9 @@ export default function App() {
         onOpenCart={() => setIsCartOpen(true)}
         onNavigate={(p) => p === 'admin' ? navigateToAdmin() : setCurrentPage(p as any)}
         currentPage={currentPage}
+        user={user}
+        onLogin={handleLogin}
+        onLogout={handleLogout}
       />
 
       <div className="flex-1 flex overflow-hidden">
@@ -283,6 +321,7 @@ export default function App() {
                 { id: 'all', label: 'Todos os Itens', icon: <Gamepad2 className="w-4 h-4" /> },
                 { id: 'teclado', label: 'Teclados', icon: <Keyboard className="w-4 h-4" /> },
                 { id: 'mouse', label: 'Mouses', icon: <MousePointer2 className="w-4 h-4" /> },
+                { id: 'controle', label: 'Controles', icon: <Gamepad2 className="w-4 h-4" /> },
               ].map((cat) => (
                 <button
                   key={cat.id}
@@ -396,7 +435,7 @@ export default function App() {
 
                 {/* Products Grid (High Density) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                  {filteredProducts.map(product => (
+                  {filteredProducts.slice((storePage - 1) * STORE_ITEMS_PER_PAGE, storePage * STORE_ITEMS_PER_PAGE).map(product => (
                     <ProductCard 
                       key={product.id} 
                       product={product} 
@@ -409,6 +448,29 @@ export default function App() {
                     </div>
                   )}
                 </div>
+
+                {/* Pagination Controls */}
+                {filteredProducts.length > STORE_ITEMS_PER_PAGE && (
+                  <div className="flex items-center justify-center gap-4 pt-6">
+                    <button 
+                      onClick={() => setStorePage(prev => Math.max(1, prev - 1))}
+                      disabled={storePage === 1}
+                      className="p-2 border border-zinc-800 rounded-lg text-zinc-500 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                    >
+                      Voltar
+                    </button>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">
+                      Página {storePage} de {Math.ceil(filteredProducts.length / STORE_ITEMS_PER_PAGE)}
+                    </span>
+                    <button 
+                      onClick={() => setStorePage(prev => Math.min(Math.ceil(filteredProducts.length / STORE_ITEMS_PER_PAGE), prev + 1))}
+                      disabled={storePage >= Math.ceil(filteredProducts.length / STORE_ITEMS_PER_PAGE)}
+                      className="p-2 border border-zinc-800 rounded-lg text-zinc-500 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                    >
+                      Avançar
+                    </button>
+                  </div>
+                )}
               </>
             ) : currentPage === 'admin-login' ? (
               <AdminLogin 
@@ -417,6 +479,8 @@ export default function App() {
                 onLogout={handleLogout}
                 onNavigate={setCurrentPage}
               />
+            ) : currentPage === 'history' ? (
+              <OrderHistory user={user} />
             ) : (
               <div className="space-y-8">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-6">
@@ -496,10 +560,110 @@ export default function App() {
 }
 
 // Sub-components
+function OrderHistory({ user }: { user: FirebaseUser | null }) {
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user) return;
+
+    const q = query(
+      collection(db, 'orders'), 
+      where('userId', '==', user.uid),
+      orderBy('createdAt', 'desc')
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      setOrders(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Order)));
+      setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
+
+  if (!user) {
+    return (
+      <div className="py-20 text-center space-y-4">
+        <AlertTriangle className="w-12 h-12 text-gamer-red mx-auto" />
+        <h3 className="text-xl font-black uppercase italic tracking-tighter">Login Necessário</h3>
+        <p className="text-xs text-zinc-500">Faça login para ver seu histórico de hardware.</p>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="py-20 flex justify-center">
+        <Loader2 className="w-8 h-8 text-gamer-accent animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="border-b border-zinc-800 pb-6">
+        <h2 className="text-[11px] font-black text-zinc-500 uppercase tracking-[0.3em] mb-2">Seus Ativos</h2>
+        <h3 className="text-4xl font-black tracking-tighter uppercase">HISTÓRICO_COMPRAS</h3>
+      </div>
+
+      <div className="space-y-4">
+        {orders.map(order => (
+          <div key={order.id} className="bg-zinc-900/30 border border-zinc-800 rounded-xl p-5 hover:border-zinc-700 transition-all">
+            <div className="flex flex-col md:flex-row justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-[9px] text-zinc-600 font-bold uppercase tracking-widest">PEDIDO_{order.id.slice(-6).toUpperCase()}</p>
+                <p className="text-xs font-bold text-zinc-300 italic">{new Date(order.createdAt).toLocaleDateString()} às {new Date(order.createdAt).toLocaleTimeString()}</p>
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="text-right">
+                  <p className="text-[9px] text-zinc-600 font-black uppercase tracking-widest">STATUS</p>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ${
+                    order.status === 'delivered' ? 'bg-green-500/10 text-green-500' :
+                    order.status === 'pending' ? 'bg-gamer-accent/10 text-gamer-accent' :
+                    order.status === 'cancelled' ? 'bg-gamer-red/10 text-gamer-red' :
+                    'bg-zinc-800 text-zinc-400'
+                  }`}>
+                    {order.status}
+                  </span>
+                </div>
+                <div className="text-right pl-4 border-l border-zinc-800">
+                  <p className="text-[9px] text-zinc-600 font-black uppercase tracking-widest">TOTAL</p>
+                  <p className="font-mono font-bold text-gamer-accent text-lg">R$ {order.total.toFixed(2)}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 pt-4 border-t border-zinc-800/50 flex flex-wrap gap-2">
+              {order.items.map(item => (
+                <div key={item.productId} className="px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded flex gap-2 items-center">
+                  <span className="text-[10px] font-black text-gamer-accent">{item.quantity}x</span>
+                  <span className="text-[10px] font-bold text-zinc-400 uppercase truncate max-w-[120px]">{item.name}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {orders.length === 0 && (
+          <div className="py-20 text-center border border-dashed border-zinc-800 rounded-xl">
+             <LayoutDashboard className="w-12 h-12 text-zinc-800 mx-auto mb-4" />
+             <p className="text-xs font-black text-zinc-600 uppercase tracking-widest">Nenhum pedido detectado no banco de dados.</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AdminPanel({ products, orders }: { products: Product[], orders: Order[] }) {
   const [activeTab, setActiveTab] = useState<'orders' | 'products' | 'stats'>('orders');
   const [currentPageProducts, setCurrentPageProducts] = useState(1);
   const ITEMS_PER_PAGE = 6;
+  
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [notification, setNotification] = useState<{message: string, type: 'success' | 'error'} | null>(null);
+  
+  const [pendingUpdate, setPendingUpdate] = useState<{order: Order, status: Order['status']} | null>(null);
   
   const [isAddingProduct, setIsAddingProduct] = useState(false);
   const [newProduct, setNewProduct] = useState<Partial<Product>>({
@@ -542,10 +706,36 @@ function AdminPanel({ products, orders }: { products: Product[], orders: Order[]
     }
   };
 
+  const sendWhatsAppNotification = (order: Order, newStatus: Order['status']) => {
+    const statusMap: Record<string, string> = {
+      'pending': '⏳ Pendente',
+      'confirmed': '✅ Confirmado',
+      'shipped': '🚚 Em Trânsito / Enviado',
+      'delivered': '🏁 Entregue',
+      'cancelled': '❌ Cancelado'
+    };
+
+    const statusLabel = statusMap[newStatus] || newStatus;
+    const message = `Olá ${order.customerName}! 👋\n\n` +
+      `Passando para informar que o status do seu pedido na *Arena Gamer* foi atualizado:\n\n` +
+      `📦 Pedido: #${order.id.slice(-6).toUpperCase()}\n` +
+      `🆕 Novo Status: *${statusLabel.toUpperCase()}*\n\n` +
+      `Agradecemos a preferência! 🎮🚀`;
+
+    const cleanPhone = order.phone.replace(/\D/g, '');
+    const finalPhone = cleanPhone.startsWith('55') ? cleanPhone : `55${cleanPhone}`;
+    const whatsappUrl = `https://wa.me/${finalPhone}?text=${encodeURIComponent(message)}`;
+    window.open(whatsappUrl, '_blank');
+  };
+
   const updateStatus = async (order: Order, status: Order['status']) => {
+    setIsUpdating(true);
     try {
       const orderRef = doc(db, 'orders', order.id);
       await updateDoc(orderRef, { status, updatedAt: Date.now() });
+
+      // Send WhatsApp notification
+      sendWhatsAppNotification(order, status);
 
       // Management of slots availability
       const slotId = `${order.deliveryDate}_${order.deliverySlot}`.replace(/\//g, '-').replace(/\s+/g, '');
@@ -560,8 +750,13 @@ function AdminPanel({ products, orders }: { products: Product[], orders: Order[]
           slot: order.deliverySlot
         });
       }
+      setNotification({ message: 'Status atualizado com sucesso!', type: 'success' });
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+      setNotification({ message: 'Erro ao atualizar status.', type: 'error' });
+    } finally {
+      setIsUpdating(false);
+      setTimeout(() => setNotification(null), 3000);
     }
   };
 
@@ -638,14 +833,22 @@ function AdminPanel({ products, orders }: { products: Product[], orders: Order[]
                     {['confirmed', 'shipped', 'delivered', 'cancelled'].map(s => (
                       <button 
                         key={s}
-                        onClick={() => updateStatus(order, s as any)}
-                        className={`text-[9px] font-black px-2.5 py-1.5 rounded transition-all tracking-tighter uppercase ${
+                        disabled={isUpdating}
+                        onClick={() => setPendingUpdate({ order, status: s as any })}
+                        className={`text-[9px] font-black px-2.5 py-1.5 rounded transition-all tracking-tighter uppercase relative ${
                           (order.status as string) === s 
                           ? 'bg-zinc-100 text-black' 
                           : 'bg-zinc-900 border border-zinc-800 text-zinc-500 hover:text-zinc-200 hover:border-zinc-600'
-                        }`}
+                        } ${isUpdating ? 'opacity-50 cursor-not-allowed' : ''}`}
                       >
-                        {s}
+                        {isUpdating && pendingUpdate?.order?.id === order.id && pendingUpdate?.status === s ? (
+                          <span className="flex items-center gap-1 group-disabled:animate-pulse">
+                            <span className="w-2 h-2 bg-current rounded-full animate-bounce" />
+                            {s}
+                          </span>
+                        ) : (
+                          s
+                        )}
                       </button>
                     ))}
                   </div>
@@ -791,6 +994,7 @@ function AdminPanel({ products, orders }: { products: Product[], orders: Order[]
                         >
                           <option value="teclado">TECLADOS</option>
                           <option value="mouse">MOUSES</option>
+                          <option value="controle">CONTROLES</option>
                         </select>
                       </div>
                     </div>
@@ -908,6 +1112,71 @@ function AdminPanel({ products, orders }: { products: Product[], orders: Order[]
           </motion.div>
         )}
       </AnimatePresence>
+
+      <AnimatePresence>
+        {notification && (
+          <motion.div 
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 50 }}
+            className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[400] px-6 py-3 rounded-xl border flex items-center gap-3 shadow-2xl ${
+              notification.type === 'success' 
+                ? 'bg-zinc-900 border-green-500/50 text-green-500' 
+                : 'bg-zinc-900 border-red-500/50 text-red-500'
+            }`}
+          >
+            {notification.type === 'success' ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
+            <span className="text-xs font-black uppercase tracking-widest">{notification.message}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Confirmation Modal */}
+      {pendingUpdate && (
+        <div className="fixed inset-0 bg-black/90 backdrop-blur-sm z-[300] flex items-center justify-center p-4">
+          <motion.div 
+            initial={{ scale: 0.95, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="bg-zinc-950 border border-zinc-800 w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl"
+          >
+            <div className="p-6 text-center space-y-4">
+              <div className="flex justify-center">
+                <div className="w-16 h-16 bg-gamer-accent/10 rounded-full flex items-center justify-center border border-gamer-accent/20">
+                  <AlertTriangle className="w-8 h-8 text-gamer-accent" />
+                </div>
+              </div>
+              <div>
+                <h3 className="text-lg font-black uppercase italic tracking-tighter">Confirmar Alteração?</h3>
+                <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest mt-2 leading-relaxed">
+                  O status do pedido de <span className="text-zinc-300">{pendingUpdate.order.customerName}</span> será alterado para <span className="text-gamer-accent">{pendingUpdate.status.toUpperCase()}</span>.
+                </p>
+                <div className="mt-4 p-3 bg-zinc-900 border border-zinc-800 rounded-lg flex items-center gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-green-500" />
+                  <p className="text-[9px] text-zinc-400 font-bold uppercase text-left">Uma notificação será enviada via WhatsApp para o cliente.</p>
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-4">
+                <button 
+                  onClick={() => setPendingUpdate(null)}
+                  className="flex-1 py-3 bg-zinc-800 text-[10px] font-black uppercase rounded-lg hover:bg-zinc-700 transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button 
+                  onClick={() => {
+                    updateStatus(pendingUpdate.order, pendingUpdate.status);
+                    setPendingUpdate(null);
+                  }}
+                  className="flex-1 py-3 bg-gamer-accent text-black text-[10px] font-black uppercase rounded-lg hover:scale-[1.02] transition-all"
+                >
+                  Confirmar e Enviar
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
     </div>
   );
 }

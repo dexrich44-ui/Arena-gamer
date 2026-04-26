@@ -73,6 +73,10 @@
     "slots/{slotId}": {
       "schema": "Slot",
       "description": "Public availability data."
+    },
+    "admins/{adminId}": {
+      "schema": "User",
+      "description": "System administrators list."
     }
   }
 }
