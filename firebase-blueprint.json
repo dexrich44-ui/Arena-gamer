@@ -1,0 +1,78 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Gamer Peripheral",
+      "description": "Premium keyboards and mouses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "price": { "type": "number" },
+        "category": { "type": "string", "enum": ["teclado", "mouse"] },
+        "image": { "type": "string" },
+        "stock": { "type": "number" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["name", "price", "category", "image"]
+    },
+    "Order": {
+      "title": "Customer Order",
+      "description": "Scheduled delivery order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "customerName": { "type": "string" },
+        "phone": { "type": "string" },
+        "neighborhood": { "type": "string" },
+        "city": { "type": "string" },
+        "deliveryDate": { "type": "string" },
+        "deliverySlot": { "type": "string", "enum": ["09h-12h", "14h-18h"] },
+        "paymentMethod": { "type": "string", "enum": ["cash", "express"] },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["customerName", "phone", "deliveryDate", "deliverySlot", "total"]
+    },
+    "User": {
+      "title": "User Profile",
+      "description": "Simplified user registration.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "admin"] }
+      }
+    },
+    "Slot": {
+      "title": "Delivery Slot",
+      "description": "Tracks occupied delivery windows.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "slot": { "type": "string" }
+      }
+    }
+  },
+  "firestore": {
+    "products/{productId}": {
+      "schema": "Product",
+      "description": "Public hardware catalog."
+    },
+    "orders/{orderId}": {
+      "schema": "Order",
+      "description": "Sales records."
+    },
+    "users/{userId}": {
+      "schema": "User",
+      "description": "Private user profiles."
+    },
+    "slots/{slotId}": {
+      "schema": "Slot",
+      "description": "Public availability data."
+    }
+  }
+}

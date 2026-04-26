@@ -1,0 +1,67 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. GLOBAL HELPERS
+    function isSignedIn() { return request.auth != null; }
+    function isEmailVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isAdmin() { return isEmailVerified() && request.auth.token.email == 'wydex83@gmail.com'; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // 2. CATCH-ALL DENY
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 3. PRODUCTS
+    match /products/{productId} {
+      function isValidProduct(p) {
+        return p.name is string && p.name.size() > 0 && p.name.size() < 100 &&
+               p.price is number && p.price >= 0 &&
+               p.category in ['teclado', 'mouse'] &&
+               p.stock is number && p.stock >= 0;
+      }
+      
+      allow read: if true; // Everyone can see products
+      allow create: if isAdmin() && isValidProduct(incoming());
+      allow update: if isAdmin() && isValidProduct(incoming()) && (
+        // Any admin update must be valid
+        incoming().diff(existing()).affectedKeys().hasAny(['name', 'price', 'description', 'stock', 'image', 'category'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 4. ORDERS
+    match /orders/{orderId} {
+      function isValidOrder(o) {
+        return o.customerName is string && o.customerName.size() > 0 && o.customerName.size() < 100 &&
+               o.phone is string && o.phone.size() >= 8 && o.phone.size() < 20 &&
+               o.total is number && o.total >= 0 &&
+               o.deliveryDate is string && o.deliveryDate.size() > 0 &&
+               o.deliverySlot in ['09h-12h', '14h-18h'] &&
+               o.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
+      }
+
+      allow create: if isValidOrder(incoming()) && incoming().status == 'pending';
+      allow read: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow update: if isAdmin() && isValidOrder(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 5. USERS
+    match /users/{userId} {
+      allow read, write: if isOwner(userId) || isAdmin();
+    }
+    
+    // 6. SLOTS (For atomic availability checks)
+    match /slots/{slotId} {
+      allow read: if true;
+      allow write: if isAdmin(); // Only admin manages slots directly, or logic in orders
+    }
+  }
+}

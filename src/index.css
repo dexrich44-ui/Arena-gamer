@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap');
+
+@theme {
+  --font-display: "Inter", sans-serif;
+  --font-sans: "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+  
+  --color-gamer-black: #09090b;
+  --color-gamer-card: #18181b;
+  --color-gamer-accent: #22d3ee; /* Cyan 400 */
+  --color-gamer-red: #f43f5e; /* Rose 500 / Magenta */
+  --color-gamer-blue: #3b82f6;
+  --color-zinc-800: #27272a;
+  --color-zinc-900: #18181b;
+  --color-zinc-950: #09090b;
+}
+
+@layer base {
+  body {
+    @apply bg-gamer-black text-zinc-100 selection:bg-gamer-accent/30 selection:text-gamer-accent;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.technical-border {
+  border: 1px solid theme('colors.zinc.800');
+}
+
+.cyan-glow {
+  box-shadow: 0 0 20px -5px rgba(34, 211, 238, 0.2);
+}
+
+.text-glow-technical {
+  text-shadow: 0 0 8px rgba(34, 211, 238, 0.3);
+}
+
+.high-density-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+.high-density-scrollbar::-webkit-scrollbar-track {
+  @apply bg-zinc-950;
+}
+.high-density-scrollbar::-webkit-scrollbar-thumb {
+  @apply bg-zinc-800 rounded;
+}
