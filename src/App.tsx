@@ -21,7 +21,10 @@ import {
   signInWithPopup, 
   onAuthStateChanged, 
   signOut,
-  User as FirebaseUser 
+  User as FirebaseUser,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  ConfirmationResult
 } from 'firebase/auth';
 import { db, auth, handleFirestoreError, OperationType } from './lib/firebase';
 import { Product, CartItem, Order, Category } from './types';
@@ -50,7 +53,9 @@ export default function App() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [occupiedSlots, setOccupiedSlots] = useState<{date: string, slot: string}[]>([]);
   const [user, setUser] = useState<FirebaseUser | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(() => {
+    return localStorage.getItem('arena_admin_auth') === 'true';
+  });
   const [currentPage, setCurrentPage] = useState<'home' | 'admin' | 'admin-login'>('home');
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<Category | 'all'>('all');
@@ -60,7 +65,6 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (u) => {
       setUser(u);
-      setIsAdmin(u?.email === 'wydex83@gmail.com');
       setLoading(false);
     });
     return () => unsubscribe();
@@ -176,18 +180,24 @@ export default function App() {
     }
   };
 
-  const handleLogin = async () => {
-    try {
-      const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth, provider);
-    } catch (err) {
-      console.error(err);
+  const handleAdminAuth = (pin: string) => {
+    // Secret PIN Code
+    const ADMIN_PIN = '2006';
+    
+    if (pin === ADMIN_PIN) {
+      setIsAdmin(true);
+      localStorage.setItem('arena_admin_auth', 'true');
+      setCurrentPage('admin');
+      return true;
     }
+    return false;
   };
 
   const handleLogout = async () => {
     try {
       await signOut(auth);
+      setIsAdmin(false);
+      localStorage.removeItem('arena_admin_auth');
       setCurrentPage('home');
     } catch (err) {
       console.error(err);
@@ -255,6 +265,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen bg-gamer-black overflow-hidden select-none">
+      <div id="recaptcha-container"></div>
       <Navbar 
         cartCount={cart.reduce((acc, i) => acc + i.quantity, 0)} 
         onOpenCart={() => setIsCartOpen(true)}
@@ -401,9 +412,8 @@ export default function App() {
               </>
             ) : currentPage === 'admin-login' ? (
               <AdminLogin 
-                user={user}
                 isAdmin={isAdmin}
-                onLogin={handleLogin}
+                onLoginAdmin={handleAdminAuth}
                 onLogout={handleLogout}
                 onNavigate={setCurrentPage}
               />
@@ -488,6 +498,9 @@ export default function App() {
 // Sub-components
 function AdminPanel({ products, orders }: { products: Product[], orders: Order[] }) {
   const [activeTab, setActiveTab] = useState<'orders' | 'products' | 'stats'>('orders');
+  const [currentPageProducts, setCurrentPageProducts] = useState(1);
+  const ITEMS_PER_PAGE = 6;
+  
   const [isAddingProduct, setIsAddingProduct] = useState(false);
   const [newProduct, setNewProduct] = useState<Partial<Product>>({
     name: '',
@@ -684,7 +697,7 @@ function AdminPanel({ products, orders }: { products: Product[], orders: Order[]
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {products.map(p => (
+              {products.slice((currentPageProducts - 1) * ITEMS_PER_PAGE, currentPageProducts * ITEMS_PER_PAGE).map(p => (
                 <div key={p.id} className="bg-zinc-900/30 border border-zinc-800 rounded-xl p-4 flex gap-4 items-center">
                   <div className="w-16 h-16 bg-zinc-800 rounded-lg overflow-hidden shrink-0">
                     <img src={p.image} alt={p.name} className="w-full h-full object-cover opacity-60" />
@@ -711,6 +724,40 @@ function AdminPanel({ products, orders }: { products: Product[], orders: Order[]
                 </div>
               ))}
             </div>
+
+            {products.length > ITEMS_PER_PAGE && (
+              <div className="flex justify-center items-center gap-2 pt-4">
+                <button 
+                  onClick={() => setCurrentPageProducts(p => Math.max(1, p - 1))}
+                  disabled={currentPageProducts === 1}
+                  className="px-4 py-2 bg-zinc-900 border border-zinc-800 rounded text-[10px] font-black uppercase text-zinc-500 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  Anterior
+                </button>
+                <div className="flex gap-1">
+                  {Array.from({ length: Math.ceil(products.length / ITEMS_PER_PAGE) }).map((_, i) => (
+                    <button 
+                      key={i}
+                      onClick={() => setCurrentPageProducts(i + 1)}
+                      className={`w-8 h-8 rounded text-[10px] font-black ${
+                        currentPageProducts === i + 1 
+                        ? 'bg-gamer-accent text-black' 
+                        : 'bg-zinc-900 text-zinc-500 border border-zinc-800'
+                      }`}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+                <button 
+                  onClick={() => setCurrentPageProducts(p => Math.min(Math.ceil(products.length / ITEMS_PER_PAGE), p + 1))}
+                  disabled={currentPageProducts === Math.ceil(products.length / ITEMS_PER_PAGE)}
+                  className="px-4 py-2 bg-zinc-900 border border-zinc-800 rounded text-[10px] font-black uppercase text-zinc-500 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  Próxima
+                </button>
+              </div>
+            )}
 
             {isAddingProduct && (
               <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[200] flex items-center justify-center p-4">
