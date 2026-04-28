@@ -9,12 +9,27 @@
         "name": { "type": "string" },
         "description": { "type": "string" },
         "price": { "type": "number" },
-        "category": { "type": "string", "enum": ["teclado", "mouse"] },
+        "category": { "type": "string", "enum": ["teclado", "mouse", "controle"] },
         "image": { "type": "string" },
         "stock": { "type": "number" },
         "createdAt": { "type": "number" }
       },
       "required": ["name", "price", "category", "image"]
+    },
+    "Publication": {
+      "title": "Store Announcement",
+      "description": "Featured news or promotions displayed on the home page.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "type": { "type": "string", "enum": ["news", "promo", "alert"] },
+        "image": { "type": "string" },
+        "price": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["title", "content", "type"]
     },
     "Order": {
       "title": "Customer Order",
@@ -44,6 +59,7 @@
       "properties": {
         "uid": { "type": "string" },
         "email": { "type": "string" },
+        "avatar": { "type": "string" },
         "role": { "type": "string", "enum": ["user", "admin"] }
       }
     },
@@ -73,6 +89,10 @@
     "slots/{slotId}": {
       "schema": "Slot",
       "description": "Public availability data."
+    },
+    "publications/{pubId}": {
+      "schema": "Publication",
+      "description": "Public announcements and news."
     },
     "admins/{adminId}": {
       "schema": "User",

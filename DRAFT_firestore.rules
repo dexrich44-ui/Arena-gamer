@@ -54,7 +54,7 @@ service cloud.firestore {
                o.deliveryDate is string && o.deliveryDate.size() > 0 && o.deliveryDate.size() <= 50 &&
                o.deliverySlot in ['09h-12h', '14h-18h'] &&
                o.paymentMethod in ['cash', 'express'] &&
-               o.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
+               o.status in ['pending', 'confirmado', 'shipped', 'delivered', 'cancelled'] &&
                o.neighborhood is string && o.neighborhood.size() <= 100 &&
                o.city is string && o.city.size() <= 100 &&
                o.createdAt is number;
@@ -81,12 +81,13 @@ service cloud.firestore {
     match /users/{userId} {
       function isValidUser(u) {
         return u.email is string && u.email.size() <= 255 &&
-               u.role in ['user', 'admin'];
+               u.role in ['user', 'admin'] &&
+               (!('avatar' in u) || (u.avatar is string && u.avatar.size() <= 2048));
       }
       allow read: if isOwner(userId) || isAdmin();
       allow create: if isOwner(userId) && isValidUser(incoming()) && incoming().role == 'user';
       allow update: if (isOwner(userId) || isAdmin()) && isValidUser(incoming()) && (
-        incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'avatar'])
       );
     }
 
@@ -104,6 +105,21 @@ service cloud.firestore {
       }
       allow read: if true;
       allow write: if isAdmin() && isValidId(slotId) && isValidSlot(incoming());
+    }
+
+    // --- PUBLICATIONS ---
+    match /publications/{pubId} {
+      function isValidPublication(p) {
+        return p.title is string && p.title.size() > 0 && p.title.size() <= 100 &&
+               p.content is string && p.content.size() > 0 && p.content.size() <= 500 &&
+               p.type in ['news', 'promo', 'alert'] &&
+               (p.image == null || (p.image is string && p.image.size() <= 1000)) &&
+               (p.price == null || (p.price is number)) &&
+               p.active is bool &&
+               p.createdAt is number;
+      }
+      allow read: if true;
+      allow write: if isAdmin() && isValidId(pubId) && isValidPublication(incoming());
     }
   }
 }

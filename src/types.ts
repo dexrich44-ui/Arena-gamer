@@ -1,4 +1,4 @@
-export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+export type OrderStatus = 'pending' | 'confirmado' | 'shipped' | 'delivered' | 'cancelled';
 export type PaymentMethod = 'cash' | 'express';
 export type Category = 'teclado' | 'mouse' | 'controle';
 
@@ -28,6 +28,7 @@ export interface Order {
   deliverySlot: string; // "09h-12h" | "14h-18h"
   paymentMethod: PaymentMethod;
   status: OrderStatus;
+  driverCoords?: { lat: number; lng: number };
   deliveryFee: number;
   createdAt: number;
 }
@@ -44,4 +45,22 @@ export interface DeliverySlot {
   slot: "09h-12h" | "14h-18h";
   isOccupied: boolean;
   orderId?: string;
+}
+
+export interface Publication {
+  id: string;
+  title: string;
+  content: string;
+  type: 'news' | 'promo' | 'alert';
+  image?: string;
+  price?: number;
+  active: boolean;
+  createdAt: number;
+}
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  avatar?: string;
+  role: 'user' | 'admin';
 }

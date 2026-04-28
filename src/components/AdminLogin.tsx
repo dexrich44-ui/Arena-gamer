@@ -7,9 +7,20 @@ interface AdminLoginProps {
   onLoginAdmin: (pin: string) => boolean;
   onLogout: () => void;
   onNavigate: (page: 'home' | 'admin') => void;
+  onGoogleLogin?: () => void;
+  isFirebaseAuthenticated: boolean;
+  userEmail?: string | null;
 }
 
-export default function AdminLogin({ isAdmin, onLoginAdmin, onLogout, onNavigate }: AdminLoginProps) {
+export default function AdminLogin({ 
+  isAdmin, 
+  onLoginAdmin, 
+  onLogout, 
+  onNavigate, 
+  onGoogleLogin,
+  isFirebaseAuthenticated,
+  userEmail
+}: AdminLoginProps) {
   const [pin, setPin] = useState('');
 
   const handleSubmit = (e?: FormEvent) => {
@@ -27,9 +38,6 @@ export default function AdminLogin({ isAdmin, onLoginAdmin, onLogout, onNavigate
     if (pin.length < 4) {
       const newPin = pin + num;
       setPin(newPin);
-      if (newPin.length === 4) {
-        // Auto submit if needed or wait for button
-      }
     }
   };
 
@@ -57,6 +65,29 @@ export default function AdminLogin({ isAdmin, onLoginAdmin, onLogout, onNavigate
         </div>
 
         <div className="p-8 space-y-6">
+          {!isFirebaseAuthenticated && (
+            <div className="p-4 bg-gamer-red/10 border border-gamer-red/30 rounded-xl space-y-3">
+              <p className="text-[9px] text-gamer-red font-black uppercase tracking-widest text-center">
+                Acesso ao Banco de Dados Restrito
+              </p>
+              <p className="text-[8px] text-zinc-500 font-bold text-center leading-tight">
+                Você precisa estar autenticado via Google para realizar alterações permanentes.
+              </p>
+              <button
+                onClick={onGoogleLogin}
+                className="w-full py-2 bg-white text-black text-[9px] font-black uppercase rounded-lg hover:bg-zinc-200 transition-colors"
+              >
+                Autenticar via Google
+              </button>
+            </div>
+          )}
+
+          {isFirebaseAuthenticated && !isAdmin && (
+            <p className="text-[8px] text-green-500/70 font-black uppercase tracking-widest text-center">
+              Firebase: Autenticado como {userEmail?.split('@')[0]}
+            </p>
+          )}
+
           {!isAdmin ? (
             <div className="space-y-6">
               <div className="flex justify-center gap-3">

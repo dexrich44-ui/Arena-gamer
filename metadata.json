@@ -1,6 +1,6 @@
 {
   "name": "Arena Gamer",
   "description": "E-commerce de periféricos gamer com entrega local agendada e pagamento na entrega.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["geolocation"],
   "majorCapabilities": []
 }

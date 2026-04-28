@@ -1,24 +1,40 @@
 import { ShoppingCart, Gamepad2, User, Menu, X, History } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { User as FirebaseUser } from "firebase/auth";
+import { UserProfile } from "../types";
 
 interface NavbarProps {
   cartCount: number;
   onOpenCart: () => void;
-  onNavigate: (page: 'home' | 'admin' | 'admin-login' | 'history') => void;
+  onNavigate: (page: 'home' | 'admin' | 'admin-login' | 'history' | 'profile') => void;
   currentPage: string;
   user: FirebaseUser | null;
+  userProfile: UserProfile | null;
   onLogin: () => void;
   onLogout: () => void;
 }
 
-export default function Navbar({ cartCount, onOpenCart, onNavigate, currentPage, user, onLogin, onLogout }: NavbarProps) {
+export default function Navbar({ cartCount, onOpenCart, onNavigate, currentPage, user, userProfile, onLogin, onLogout }: NavbarProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isCartAnimating, setIsCartAnimating] = useState(false);
+  const prevCount = useRef(cartCount);
+
+  useEffect(() => {
+    if (cartCount > prevCount.current) {
+      setIsCartAnimating(true);
+      const timer = setTimeout(() => setIsCartAnimating(false), 1000);
+      return () => clearTimeout(timer);
+    }
+    prevCount.current = cartCount;
+  }, [cartCount]);
 
   const navItems = [
     { label: 'LOJA', page: 'home' as const },
-    ...(user ? [{ label: 'MEUS PEDIDOS', page: 'history' as const }] : []),
+    ...(user ? [
+      { label: 'MEUS PEDIDOS', page: 'history' as const },
+      { label: 'MEU PERFIL', page: 'profile' as const }
+    ] : []),
     { label: 'ADMIN', page: 'admin' as const },
   ];
 
@@ -55,11 +71,23 @@ export default function Navbar({ cartCount, onOpenCart, onNavigate, currentPage,
             <div className="flex items-center gap-4">
               {user ? (
                 <div className="flex items-center gap-2">
-                  <div className="hidden lg:flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 hover:border-zinc-700 transition-colors cursor-default">
-                    <div className="w-5 h-5 rounded-full bg-gamer-accent/20 flex items-center justify-center">
-                        <User className="w-3 h-3 text-gamer-accent" />
+                  <div 
+                    onClick={() => onNavigate('profile')}
+                    className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-lg px-2 lg:px-3 py-1.5 hover:border-gamer-accent transition-colors cursor-pointer"
+                  >
+                    <div className="w-6 h-6 rounded-full bg-gamer-accent/20 flex items-center justify-center overflow-hidden border border-zinc-800">
+                        {userProfile?.avatar ? (
+                          <img 
+                            src={userProfile.avatar} 
+                            alt="Avatar" 
+                            className="w-full h-full object-cover" 
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <User className="w-3 h-3 text-gamer-accent" />
+                        )}
                     </div>
-                    <span className="text-[10px] font-bold text-zinc-400 max-w-[100px] truncate">{user.displayName || user.email}</span>
+                    <span className="hidden lg:block text-[10px] font-bold text-zinc-400 max-w-[100px] truncate">{user.displayName || user.email}</span>
                   </div>
                   <button 
                     onClick={onLogout}
@@ -83,17 +111,44 @@ export default function Navbar({ cartCount, onOpenCart, onNavigate, currentPage,
               <span className="text-[10px] text-zinc-500 uppercase tracking-widest">Entrega: Disponível</span>
             </div>
 
-            <button
-              onClick={onOpenCart}
-              className="relative p-2 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-all ring-1 ring-white/5"
-            >
-              <ShoppingCart className="w-5 h-5" />
-              {cartCount > 0 && (
-                <span className="absolute -top-1 -right-1 bg-gamer-red text-white text-[9px] w-4 h-4 rounded-full flex items-center justify-center font-bold shadow-lg">
-                  {cartCount}
-                </span>
-              )}
-            </button>
+            <div className="relative">
+              <motion.button
+                onClick={onOpenCart}
+                animate={isCartAnimating ? { scale: [1, 1.2, 1] } : {}}
+                transition={{ duration: 0.3 }}
+                className={`relative p-2 rounded-lg transition-all ring-1 ring-white/5 ${
+                  isCartAnimating ? 'bg-zinc-800 text-gamer-accent' : 'hover:bg-zinc-800 text-zinc-400 hover:text-white'
+                }`}
+              >
+                <ShoppingCart className="w-5 h-5" />
+                <AnimatePresence>
+                  {cartCount > 0 && (
+                    <motion.span 
+                      key="cart-count"
+                      initial={{ scale: 0 }}
+                      animate={{ scale: 1 }}
+                      exit={{ scale: 0 }}
+                      className="absolute -top-1 -right-1 bg-gamer-red text-white text-[9px] w-4 h-4 rounded-full flex items-center justify-center font-bold shadow-lg"
+                    >
+                      {cartCount}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </motion.button>
+              
+              <AnimatePresence>
+                {isCartAnimating && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 0 }}
+                    animate={{ opacity: 1, y: -20 }}
+                    exit={{ opacity: 0 }}
+                    className="absolute -top-4 left-1/2 -translate-x-1/2 text-[10px] font-black text-gamer-accent pointer-events-none whitespace-nowrap"
+                  >
+                    +1 ITEM
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
             <button
               onClick={() => setIsMenuOpen(!isMenuOpen)}
               className="md:hidden p-2 text-zinc-400 hover:text-white"

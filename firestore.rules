@@ -36,20 +36,21 @@ service cloud.firestore {
     // --- PRODUCTS ---
     match /products/{productId} {
       function isValidProduct(p) {
-        return p.name is string && p.name.size() > 0 && p.name.size() <= 120 &&
-               p.description is string && p.description.size() <= 600 &&
+        return p.name is string && p.name.size() > 0 && p.name.size() <= 200 &&
+               p.description is string && p.description.size() <= 2000 &&
                p.price is number && p.price >= 0 && p.price < 1000000 &&
                p.category in ['teclado', 'mouse', 'controle'] &&
-               p.image is string && p.image.size() <= 1200 &&
+               p.image is string && p.image.size() <= 5000000 &&
                p.stock is number && p.stock >= 0 && p.stock < 10000 &&
-               p.createdAt is number;
+               p.createdAt is number &&
+               (!('updatedAt' in p) || p.updatedAt is number);
       }
       
       allow read: if true;
       allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
       allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && (
         // Action: General Content Edit
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'price', 'category', 'image', 'stock'])
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'price', 'category', 'image', 'stock', 'updatedAt'])
       );
       allow delete: if isAdmin() && isValidId(productId);
     }
@@ -63,10 +64,12 @@ service cloud.firestore {
                o.deliveryDate is string && o.deliveryDate.size() > 0 && o.deliveryDate.size() <= 60 &&
                o.deliverySlot in ['09h-12h', '14h-18h'] &&
                o.paymentMethod in ['cash', 'express'] &&
-               o.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] &&
+               o.status in ['pending', 'confirmado', 'shipped', 'delivered', 'cancelled'] &&
                o.neighborhood is string && o.neighborhood.size() <= 120 &&
                o.city is string && o.city.size() <= 120 &&
-               o.createdAt is number;
+               o.createdAt is number &&
+               (!('updatedAt' in o) || o.updatedAt is number) &&
+               (!('driverCoords' in o) || (o.driverCoords.lat is number && o.driverCoords.lng is number));
       }
 
       // Guest or Auth User can create (Arena allowing anonymous checkouts)
@@ -80,7 +83,7 @@ service cloud.firestore {
       
       allow update: if isValidId(orderId) && (
         // Action: Admin Status Transition
-        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'deliverySlot', 'deliveryDate'])) ||
+        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'deliverySlot', 'deliveryDate', 'driverCoords'])) ||
         // Action: User Cancellation
         (isOwner(existing().userId) && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
       );
@@ -91,12 +94,13 @@ service cloud.firestore {
     match /users/{userId} {
       function isValidUser(u) {
         return u.email is string && u.email.size() <= 255 &&
-               u.role in ['user', 'admin'];
+               u.role in ['user', 'admin'] &&
+               (!('avatar' in u) || (u.avatar is string && u.avatar.size() <= 1500000));
       }
       allow read: if isOwner(userId) || isAdmin();
       allow create: if isOwner(userId) && isValidUser(incoming()) && incoming().role == 'user';
       allow update: if (isOwner(userId) || isAdmin()) && isValidUser(incoming()) && (
-        incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'avatar'])
       );
     }
 
@@ -115,6 +119,26 @@ service cloud.firestore {
       }
       allow read: if true;
       allow write: if isAdmin() && isValidId(slotId) && isValidSlot(incoming());
+    }
+
+    // --- PUBLICATIONS ---
+    match /publications/{pubId} {
+      function isValidPublication(p) {
+        return p.title is string && p.title.size() > 0 && p.title.size() <= 200 &&
+               p.content is string && p.content.size() > 0 && p.content.size() <= 3000 &&
+               p.type in ['news', 'promo', 'alert'] &&
+               (!('image' in p) || p.image == null || (p.image is string && p.image.size() <= 5000000)) &&
+               (!('price' in p) || p.price == null || (p.price is number)) &&
+               p.active is bool &&
+               p.createdAt is number &&
+               (!('updatedAt' in p) || p.updatedAt is number);
+      }
+      allow read: if true;
+      allow create: if isAdmin() && isValidId(pubId) && isValidPublication(incoming());
+      allow update: if isAdmin() && isValidId(pubId) && isValidPublication(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'type', 'image', 'price', 'active', 'updatedAt'])
+      );
+      allow delete: if isAdmin() && isValidId(pubId);
     }
   }
 }
