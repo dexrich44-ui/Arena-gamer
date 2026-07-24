@@ -31,6 +31,8 @@ import { db, auth, handleFirestoreError, OperationType } from './lib/firebase';
 import { Product, CartItem, Order, Category, Publication, UserProfile } from './types';
 import Navbar from './components/Navbar';
 import ProductCard from './components/ProductCard';
+import AdminPublisherBox from './components/AdminPublisherBox';
+import FacebookProductPost from './components/FacebookProductPost';
 import Cart, { CheckoutData } from './components/Cart';
 import AdminLogin from './components/AdminLogin';
 import { motion, AnimatePresence } from 'motion/react';
@@ -97,22 +99,35 @@ function ProfilePage({
     if (!prompt) return;
     setIsGenerating(true);
     try {
-      const response = await genAI.models.generateImages({
-        model: 'imagen-4.0-generate-001',
-        prompt: `A professional 3D gamer avatar profile picture, minimalist tech style, neon accents, centered composition, high quality digital art: ${prompt}`,
-        config: {
-          numberOfImages: 1,
-          outputMimeType: 'image/png',
-          aspectRatio: '1:1',
-        },
-      });
+      if (process.env.GEMINI_API_KEY) {
+        const response = await genAI.models.generateImages({
+          model: 'imagen-3.0-generate-002',
+          prompt: `A professional 3D gamer avatar profile picture, minimalist tech style, neon accents, centered composition, high quality digital art: ${prompt}`,
+          config: {
+            numberOfImages: 1,
+            outputMimeType: 'image/png',
+            aspectRatio: '1:1',
+          },
+        });
 
-      const base64 = response.generatedImages[0].image.imageBytes;
-      const url = `data:image/png;base64,${base64}`;
-      setTempAvatar(url);
+        if (response?.generatedImages?.[0]?.image?.imageBytes) {
+          const base64 = response.generatedImages[0].image.imageBytes;
+          const url = `data:image/png;base64,${base64}`;
+          setTempAvatar(url);
+          setIsGenerating(false);
+          return;
+        }
+      }
+      
+      // Fallback gamer avatar generated from seed prompt
+      const seed = encodeURIComponent(prompt.trim() || 'gamer');
+      const fallbackUrl = `https://api.dicebear.com/7.x/bottts/svg?seed=${seed}&backgroundColor=09090b&textureChance=100`;
+      setTempAvatar(fallbackUrl);
     } catch (err) {
-      console.error("Image generation failed:", err);
-      // Fallback message could be more elegant in a real app
+      console.warn("Imagen API disabled or unauthorized, using Gamer Avatar Generator fallback:", err);
+      const seed = encodeURIComponent(prompt.trim() || 'gamer-pro');
+      const fallbackUrl = `https://api.dicebear.com/7.x/bottts/svg?seed=${seed}&backgroundColor=09090b`;
+      setTempAvatar(fallbackUrl);
     } finally {
       setIsGenerating(false);
     }
@@ -265,8 +280,22 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState<Category | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyInStock, setOnlyInStock] = useState(false);
+  const [viewMode, setViewMode] = useState<'feed' | 'grid'>('feed');
   const [storePage, setStorePage] = useState(1);
   const STORE_ITEMS_PER_PAGE = 8;
+
+  const handleDeleteProduct = async (productId: string) => {
+    if (!isAdmin) {
+      alert('Apenas administradores podem apagar publicações de produtos.');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'products', productId));
+      setProducts(prev => prev.filter(p => p.id !== productId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'products');
+    }
+  };
 
   // Reset pagination on filter change
   useEffect(() => {
@@ -379,16 +408,27 @@ export default function App() {
 
   const handleCheckout = async (data: CheckoutData) => {
     try {
+      const deliveryFee = data.deliveryType === 'pickup' ? 0 : 2500;
+      const subtotal = cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
+      const totalAmount = subtotal + deliveryFee;
+
       const orderData: Partial<Order> = {
         userId: user?.uid || 'guest',
         items: cart,
-        total: cart.reduce((acc, item) => acc + item.price * item.quantity, 0) + 15,
+        total: totalAmount,
         customerName: data.name,
         phone: data.phone,
-        location: { neighborhood: data.neighborhood, city: data.city },
+        location: { neighborhood: data.neighborhood || 'Centro', city: data.city || 'Luanda' },
+        neighborhood: data.neighborhood || 'Centro',
+        city: data.city || 'Luanda',
+        deliveryType: data.deliveryType,
         deliveryDate: data.deliveryDate,
         deliverySlot: data.deliverySlot,
         paymentMethod: data.paymentMethod,
+        paymentProof: data.paymentProof || '',
+        paymentRef: data.paymentRef || '',
+        notes: data.notes || '',
+        deliveryFee: deliveryFee,
         status: 'pending',
         createdAt: Date.now(),
       };
@@ -406,22 +446,29 @@ export default function App() {
         console.warn('Failed to update slot availability, but order was saved.', slotErr);
       }
       
-      // WhatsApp Summary
-      const summary = `🚀 *NOVO PEDIDO - ARENA GAMER*\n\n` +
+      // WhatsApp Summary for Angola (+244 975 933 487)
+      const payLabel = data.paymentMethod === 'cash' 
+        ? '💵 Pagamento na Entrega (TPA / Cash)' 
+        : data.paymentMethod === 'express' || data.paymentMethod === 'iban' 
+        ? '⚡ Multicaixa Express / IBAN' 
+        : '💳 Referência Multicaixa';
+
+      const summary = `🚀 *NOVO PEDIDO - ARENA GAMER ANGOLA*\n\n` +
         `👤 Cliente: ${data.name}\n` +
         `📞 Tel: ${data.phone}\n` +
-        `📍 Endereço: ${data.neighborhood}, ${data.city}\n\n` +
-        `📦 Itens:\n${cart.map(i => `- ${i.quantity}x ${i.name}`).join('\n')}\n\n` +
-        `📅 Entrega: ${data.deliveryDate} (${data.deliverySlot})\n` +
-        `💳 Pagamento: ${data.paymentMethod === 'cash' ? '💵 Na Entrega' : '⚡ Express'}\n` +
-        `💰 *TOTAL: R$ ${orderData.total?.toFixed(2)}*`;
+        `📍 Recebimento: ${data.deliveryType === 'pickup' ? '🏢 Levantamento na Loja' : `🛵 Entrega em ${data.neighborhood}, ${data.city}`}\n\n` +
+        `📦 Itens:\n${cart.map(i => `- ${i.quantity}x ${i.name} (${(i.price * i.quantity).toLocaleString('pt-AO')} Kz)`).join('\n')}\n\n` +
+        `📅 Agendamento: ${data.deliveryDate} (${data.deliverySlot})\n` +
+        `💳 Forma de Pagamento: ${payLabel}\n` +
+        (data.notes ? `📝 Obs: ${data.notes}\n` : '') +
+        `💰 *TOTAL: ${totalAmount.toLocaleString('pt-AO')} Kz*`;
 
-      const whatsappUrl = `https://wa.me/55975933487?text=${encodeURIComponent(summary)}`;
+      const whatsappUrl = `https://wa.me/244975933487?text=${encodeURIComponent(summary)}`;
       window.open(whatsappUrl, '_blank');
 
       setCart([]);
       setIsCartOpen(false);
-      alert('Pedido realizado com sucesso! Aguarde nossa confirmação via WhatsApp.');
+      alert('Pedido registado com sucesso! Abrindo confirmação no WhatsApp (+244 975 933 487).');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'orders');
       alert('Erro ao processar pedido. Tente novamente.');
@@ -457,17 +504,17 @@ export default function App() {
     const initial = [
       {
         name: "Teclado Mecânico RGB Pro",
-        description: "Switches Blue, anti-ghosting total, iluminação customizável.",
-        price: 289.90,
+        description: "Switches Blue, anti-ghosting total, iluminação RGB customizável, ideal para gaming competitivo.",
+        price: 85000,
         category: "teclado" as Category,
         image: "https://images.unsplash.com/photo-1511467687858-23d96c32e4ae?q=80&w=600&auto=format&fit=crop",
-        stock: 10,
+        stock: 12,
         createdAt: Date.now()
       },
       {
         name: "Mouse Gamer 12000 DPI",
-        description: "Sensor óptico de alta precisão, 7 botões programáveis, pegada ergonômica.",
-        price: 159.90,
+        description: "Sensor óptico de alta precisão, 7 botões programáveis, pegada ergonômica e cabo trançado.",
+        price: 45000,
         category: "mouse" as Category,
         image: "https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?q=80&w=600&auto=format&fit=crop",
         stock: 15,
@@ -475,20 +522,20 @@ export default function App() {
       },
       {
         name: "Teclado 60% Compact White",
-        description: "Layout compacto para mais espaço no setup. Design minimalista.",
-        price: 320.00,
+        description: "Layout compacto de 61 teclas para mais espaço de movimento do mouse no seu setup.",
+        price: 95000,
         category: "teclado" as Category,
         image: "https://images.unsplash.com/photo-1595225476474-87563907a212?q=80&w=600&auto=format&fit=crop",
-        stock: 5,
+        stock: 8,
         createdAt: Date.now()
       },
       {
         name: "Controle DualSense PS5",
-        description: "Haptic feedback, gatilhos adaptáveis, cor branca original.",
-        price: 499.90,
+        description: "Haptic feedback de última geração, gatilhos adaptáveis e microfone embutido.",
+        price: 120000,
         category: "controle" as Category,
         image: "https://images.unsplash.com/photo-1621259182978-fbf93132d53d?q=80&w=600&auto=format&fit=crop",
-        stock: 8,
+        stock: 10,
         createdAt: Date.now()
       }
     ];
@@ -589,7 +636,7 @@ export default function App() {
               <div className="p-4 bg-zinc-900/40 border border-zinc-800 rounded-lg group hover:border-gamer-accent/30 transition-all">
                 <div className="flex justify-between items-center mb-3">
                   <span className="text-[10px] font-bold text-zinc-400">Vendas Hoje</span>
-                  <span className="text-[10px] font-black text-gamer-accent">R$ {orders.filter(o => new Date(o.createdAt).toDateString() === new Date().toDateString()).reduce((a, b) => a + b.total, 0).toFixed(2)}</span>
+                  <span className="text-[10px] font-black text-gamer-accent">{orders.filter(o => new Date(o.createdAt).toDateString() === new Date().toDateString()).reduce((a, b) => a + b.total, 0).toLocaleString('pt-AO')} Kz</span>
                 </div>
                 <div className="w-full bg-zinc-800 h-1 rounded-full overflow-hidden">
                   <div className="bg-gamer-accent h-full rounded-full w-2/3 shadow-[0_0_8px_theme(colors.gamer-accent)]"></div>
@@ -610,133 +657,56 @@ export default function App() {
           <div className="max-w-7xl mx-auto p-6 md:p-8 space-y-10">
             {currentPage === 'home' ? (
               <>
-                {/* Publications / News Feed */}
-                <AnimatePresence>
-                  {publications.filter(p => p.active).map(pub => (
-                    <motion.div 
-                      key={pub.id}
-                      initial={{ opacity: 0, x: -20 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: 20 }}
-                      className={`mb-6 p-4 rounded-xl border flex items-start gap-4 ${
-                        pub.type === 'promo' ? 'bg-gamer-accent/10 border-gamer-accent/30' :
-                        pub.type === 'alert' ? 'bg-gamer-red/10 border-gamer-red/30' :
-                        'bg-zinc-900/50 border-zinc-800'
-                      }`}
-                    >
-                      <div className={`mt-1 p-2 rounded-lg ${
-                        pub.type === 'promo' ? 'bg-gamer-accent text-black' :
-                        pub.type === 'alert' ? 'bg-gamer-red text-white' :
-                        'bg-zinc-800 text-zinc-400'
-                      }`}>
-                        {pub.type === 'promo' ? <Package className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
-                      </div>
-                      <div className="flex-1">
-                        <div className="flex justify-between items-start mb-1">
-                          <h4 className="text-[10px] font-black uppercase tracking-widest text-zinc-400 font-mono">PUBLICAÇÃO_{pub.id.slice(-4).toUpperCase()}</h4>
-                          <div className="flex items-center gap-3">
-                            {pub.price && pub.price > 0 && (
-                              <span className="text-[10px] font-black text-gamer-accent bg-gamer-accent/10 px-2 py-0.5 rounded border border-gamer-accent/20">
-                                R$ {pub.price.toFixed(2)}
-                              </span>
-                            )}
-                            <span className="text-[9px] font-mono text-zinc-600">{new Date(pub.createdAt).toLocaleDateString()}</span>
-                          </div>
-                        </div>
-                        <h5 className="font-black text-sm uppercase tracking-tighter mb-1 text-zinc-100">{pub.title}</h5>
-                        <p className="text-xs text-zinc-400 leading-relaxed font-bold italic mb-3">{pub.content}</p>
-                        
-                        {pub.type === 'promo' && pub.price && pub.price > 0 && (
-                          <button 
-                            onClick={() => addToCart({ 
-                              id: pub.id, 
-                              name: pub.title, 
-                              price: pub.price, 
-                              description: pub.content,
-                              category: 'controle', // default category
-                              image: pub.image || '',
-                              stock: 1,
-                              createdAt: pub.createdAt
-                            } as any)}
-                            className="bg-gamer-accent text-black px-4 py-1.5 rounded text-[9px] font-black uppercase tracking-widest hover:scale-105 transition-transform flex items-center gap-2 mb-3 shadow-[0_0_15px_rgba(var(--gamer-accent-rgb),0.3)]"
-                          >
-                            <ShoppingCart className="w-3 h-3" />
-                            Aproveitar Oferta
-                          </button>
-                        )}
+                {/* Facebook Admin Publisher Box */}
+                <AdminPublisherBox 
+                  isAdmin={isAdmin} 
+                  onOpenAdminLogin={() => setCurrentPage('admin-login')}
+                  onProductCreated={(newProd) => setProducts(prev => [newProd, ...prev])}
+                />
 
-                        {pub.image && (
-                          <div className="mt-2 rounded-lg overflow-hidden border border-zinc-800 bg-zinc-900/50 max-h-[300px]">
-                            <img 
-                              src={pub.image} 
-                              alt={pub.title} 
-                              className="w-full h-full object-cover hover:scale-105 transition-transform duration-700" 
-                              referrerPolicy="no-referrer"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-
-                {/* Compact Hero Section */}
-                <section className="relative h-[320px] rounded-2xl overflow-hidden group technical-border">
-                  <div className="absolute inset-0 bg-gradient-to-t from-gamer-black via-gamer-black/40 to-transparent z-10" />
-                  <img 
-                    src="https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=1200&auto=format&fit=crop" 
-                    alt="Banner" 
-                    className="absolute inset-0 w-full h-full object-cover group-hover:scale-110 transition-transform duration-[2000ms] opacity-60"
-                  />
-                  <div className="relative z-20 h-full flex flex-col justify-end p-8 space-y-4">
-                    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-                      <span className="inline-block px-2 py-0.5 bg-gamer-accent text-black text-[9px] font-black uppercase tracking-widest rounded mb-2">SEASON SALE</span>
-                      <h1 className="font-sans text-4xl md:text-5xl font-black tracking-tighter leading-none uppercase italic">
-                        ARENA <span className="text-gamer-accent text-glow-technical font-black">X-STREAM</span>
-                      </h1>
-                      <div className="flex gap-4 mt-6">
-                        <button className="bg-white text-black px-6 py-2 rounded font-black text-[10px] uppercase hover:bg-gamer-accent transition-colors">Ver Promoções</button>
-                        <div className="flex items-center gap-2 text-[10px] font-bold text-zinc-400 border-l border-zinc-700 pl-4 uppercase tracking-widest">
-                          <span className="w-1.5 h-1.5 bg-gamer-accent rounded-full animate-ping"></span>
-                          Estoque físico local
-                        </div>
-                      </div>
-                    </motion.div>
-                  </div>
-                </section>
-
-                {/* Sub Header (Mobile Navigation Support) */}
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-zinc-800 pb-6">
+                {/* Sub Header & Feed Controls */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-800 pb-5">
                   <div>
-                    <h2 className="text-[11px] font-black text-zinc-500 uppercase tracking-[0.3em] mb-2">Marketplace</h2>
-                    <h3 className="text-2xl font-black tracking-tighter uppercase">HARDWARE DE ELITE</h3>
+                    <h2 className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.3em]">Arena Gamer Angola</h2>
+                    <h3 className="text-xl sm:text-2xl font-black tracking-tighter uppercase text-white flex items-center gap-2">
+                      <span>FEED & MARKETPLACE</span>
+                      <span className="text-xs bg-gamer-accent/10 text-gamer-accent border border-gamer-accent/30 font-bold px-2 py-0.5 rounded uppercase">
+                        {viewMode === 'feed' ? 'Modo Feed Facebook' : 'Modo Vitrine'}
+                      </span>
+                    </h3>
                   </div>
-                  
-                  {/* Mobile Mobile Category Switcher */}
-                  <div className="lg:hidden flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
-                    {[
-                      { id: 'all', label: 'TUDO' },
-                      { id: 'teclado', label: 'TECLADOS' },
-                      { id: 'mouse', label: 'MOUSES' },
-                    ].map((cat) => (
+
+                  {/* Controls: Search, View Mode Toggle, Stock Filter */}
+                  <div className="flex flex-wrap items-center gap-3">
+                    {/* View Mode Toggle */}
+                    <div className="bg-zinc-900 p-1 rounded-xl border border-zinc-800 flex items-center gap-1">
                       <button
-                        key={cat.id}
-                        onClick={() => setCategoryFilter(cat.id as any)}
-                        className={`whitespace-nowrap px-4 py-2 rounded text-[10px] font-black tracking-widest transition-all border ${
-                          categoryFilter === cat.id 
-                            ? 'bg-gamer-accent text-black border-gamer-accent' 
-                            : 'bg-zinc-900 text-zinc-500 border-zinc-800 hover:text-zinc-300'
+                        onClick={() => setViewMode('feed')}
+                        className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all ${
+                          viewMode === 'feed'
+                            ? 'bg-gamer-accent text-black shadow-md'
+                            : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {cat.label}
+                        <LayoutDashboard className="w-3.5 h-3.5" />
+                        Feed Facebook
                       </button>
-                    ))}
-                  </div>
+                      <button
+                        onClick={() => setViewMode('grid')}
+                        className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all ${
+                          viewMode === 'grid'
+                            ? 'bg-gamer-accent text-black shadow-md'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <Package className="w-3.5 h-3.5" />
+                        Grelha
+                      </button>
+                    </div>
 
-                  <div className="flex flex-wrap items-center gap-4">
                     <button
                       onClick={() => setOnlyInStock(!onlyInStock)}
-                      className={`flex items-center gap-2 px-3 py-2 rounded-md border transition-all text-[10px] font-black uppercase tracking-widest ${
+                      className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-all text-[10px] font-black uppercase tracking-widest ${
                         onlyInStock 
                         ? 'bg-green-500/10 border-green-500/50 text-green-500' 
                         : 'bg-zinc-900/50 border-zinc-800 text-zinc-500 hover:text-zinc-300'
@@ -746,12 +716,12 @@ export default function App() {
                       Em Estoque
                     </button>
 
-                    <div className="relative flex-1 md:w-64">
+                    <div className="relative flex-1 md:w-56">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-600" />
                       <input 
                         type="text" 
-                        placeholder="Pesquisar hardware..."
-                        className="bg-zinc-900/50 border border-zinc-800 rounded-md py-2 pl-9 pr-4 w-full text-xs outline-none focus:border-gamer-accent transition-all"
+                        placeholder="Pesquisar no feed..."
+                        className="bg-zinc-900/50 border border-zinc-800 rounded-xl py-2 pl-9 pr-4 w-full text-xs text-white outline-none focus:border-gamer-accent transition-all"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                       />
@@ -759,21 +729,66 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Products Grid (High Density) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                  {filteredProducts.slice((storePage - 1) * STORE_ITEMS_PER_PAGE, storePage * STORE_ITEMS_PER_PAGE).map(product => (
-                    <ProductCard 
-                      key={product.id} 
-                      product={product} 
-                      onAddToCart={addToCart} 
-                    />
+                {/* Categories Bar */}
+                <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+                  {[
+                    { id: 'all', label: 'TODAS AS PUBLICAÇÕES' },
+                    { id: 'teclado', label: 'TECLADOS' },
+                    { id: 'mouse', label: 'MOUSES' },
+                    { id: 'controle', label: 'CONTROLES' },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      onClick={() => setCategoryFilter(cat.id as any)}
+                      className={`whitespace-nowrap px-4 py-2 rounded-xl text-[10px] font-black tracking-widest transition-all border ${
+                        categoryFilter === cat.id 
+                          ? 'bg-gamer-accent text-black border-gamer-accent shadow-md' 
+                          : 'bg-zinc-900/80 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
                   ))}
-                  {filteredProducts.length === 0 && (
-                    <div className="col-span-full py-16 text-center bg-zinc-900/10 border border-dashed border-zinc-800 rounded-xl">
-                      <p className="text-xs font-bold text-zinc-600 uppercase tracking-widest">Nenhum hardware encontrado na zona de busca.</p>
-                    </div>
-                  )}
                 </div>
+
+                {/* FEED VIEW OR GRID VIEW */}
+                {viewMode === 'feed' ? (
+                  <div className="max-w-2xl mx-auto space-y-6 pt-2">
+                    {filteredProducts.slice((storePage - 1) * STORE_ITEMS_PER_PAGE, storePage * STORE_ITEMS_PER_PAGE).map(product => (
+                      <FacebookProductPost
+                        key={product.id}
+                        product={product}
+                        onAddToCart={addToCart}
+                        user={userProfile}
+                        isAdmin={isAdmin}
+                        onDeleteProduct={handleDeleteProduct}
+                      />
+                    ))}
+
+                    {filteredProducts.length === 0 && (
+                      <div className="py-16 text-center bg-zinc-900/10 border border-dashed border-zinc-800 rounded-2xl p-6">
+                        <p className="text-xs font-bold text-zinc-500 uppercase tracking-widest">
+                          Nenhum produto publicado encontrado no feed.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 pt-2">
+                    {filteredProducts.slice((storePage - 1) * STORE_ITEMS_PER_PAGE, storePage * STORE_ITEMS_PER_PAGE).map(product => (
+                      <ProductCard 
+                        key={product.id} 
+                        product={product} 
+                        onAddToCart={addToCart} 
+                      />
+                    ))}
+                    {filteredProducts.length === 0 && (
+                      <div className="col-span-full py-16 text-center bg-zinc-900/10 border border-dashed border-zinc-800 rounded-xl">
+                        <p className="text-xs font-bold text-zinc-600 uppercase tracking-widest">Nenhum hardware encontrado na zona de busca.</p>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Pagination Controls */}
                 {filteredProducts.length > STORE_ITEMS_PER_PAGE && (
@@ -890,7 +905,7 @@ export default function App() {
           </div>
           <div className="hidden sm:flex items-center gap-2">
             <span className="text-[9px] font-black text-zinc-600 uppercase tracking-widest">LOCAL:</span>
-            <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Brasil / Entrega Local</span>
+            <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Angola / Luanda & Províncias</span>
           </div>
         </div>
         <div className="flex gap-6 items-center">
@@ -911,11 +926,11 @@ export default function App() {
 
       {/* Floating Action Button for Contact */}
       <button 
-        onClick={() => window.open('https://wa.me/55975933487', '_blank')}
+        onClick={() => window.open('https://wa.me/244975933487', '_blank')}
         className="fixed bottom-6 right-6 z-40 bg-[#25D366] p-4 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all group"
       >
         <div className="absolute -top-12 right-0 bg-black/80 px-3 py-1 rounded text-[10px] font-bold opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap border border-white/10">
-          Suporte via WhatsApp
+          WhatsApp: +244 975 933 487
         </div>
         <svg viewBox="0 0 24 24" className="w-7 h-7 fill-white">
           <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766 0-3.18-2.587-5.771-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793 0-.852.448-1.271.607-1.442.159-.171.347-.214.463-.214.116 0 .231.006.332.012.109.006.253-.041.397.308.145.348.491 1.2.535 1.288.043.087.072.188.014.303-.058.116-.087.188-.173.289l-.26.303c-.088.101-.18.211-.077.387.103.176.457.753.981 1.218.675.601 1.242.787 1.416.874.174.087.275.072.376-.043s.434-.507.549-.68c.116-.174.232-.145.39-.087.159.058 1.013.477 1.187.564.174.087.289.13.332.202.045.072.045.419-.1.824z"/>
@@ -997,7 +1012,7 @@ function OrderHistory({ user }: { user: FirebaseUser | null }) {
                 </div>
                 <div className="text-right pl-4 border-l border-zinc-800">
                   <p className="text-[9px] text-zinc-600 font-black uppercase tracking-widest">TOTAL</p>
-                  <p className="font-mono font-bold text-gamer-accent text-lg">R$ {(order.total || 0).toFixed(2)}</p>
+                  <p className="font-mono font-bold text-gamer-accent text-lg">{(order.total || 0).toLocaleString('pt-AO')} Kz</p>
                 </div>
               </div>
             </div>
@@ -1370,7 +1385,7 @@ function AdminPanel({
       `Agradecemos a preferência! 🎮🚀`;
 
     const cleanPhone = order.phone.replace(/\D/g, '');
-    const finalPhone = cleanPhone.startsWith('55') ? cleanPhone : `55${cleanPhone}`;
+    const finalPhone = cleanPhone.startsWith('244') ? cleanPhone : `244${cleanPhone}`;
     const whatsappUrl = `https://wa.me/${finalPhone}?text=${encodeURIComponent(message)}`;
     window.open(whatsappUrl, '_blank');
   };
@@ -1567,8 +1582,8 @@ function AdminPanel({
                       <p className="text-xs font-mono text-zinc-300">{order.location.neighborhood}</p>
                     </div>
                     <div className="space-y-1">
-                      <p className="text-[9px] text-zinc-600 uppercase tracking-widest font-black">VALOR_BRUTO</p>
-                      <p className="text-xs font-mono font-bold text-gamer-accent">R$ {(order.total || 0).toFixed(2)}</p>
+                      <p className="text-[9px] text-zinc-600 uppercase tracking-widest font-black">VALOR_TOTAL</p>
+                      <p className="text-xs font-mono font-bold text-gamer-accent">{(order.total || 0).toLocaleString('pt-AO')} Kz</p>
                     </div>
                   </div>
 
@@ -1618,7 +1633,7 @@ function AdminPanel({
                     {order.items.map(item => (
                       <li key={item.productId} className="flex justify-between items-center text-[11px]">
                         <span className="text-zinc-400"><span className="text-gamer-accent font-bold">{item.quantity}x</span> {item.name}</span>
-                        <span className="font-mono text-zinc-500">R${(item.price || 0).toFixed(0)}</span>
+                        <span className="font-mono text-zinc-500">{(item.price || 0).toLocaleString('pt-AO')} Kz</span>
                       </li>
                     ))}
                   </ul>
@@ -1728,15 +1743,35 @@ function AdminPanel({
 
                    <section className="space-y-3">
                       <h4 className="text-[10px] font-black text-gamer-accent uppercase tracking-widest flex items-center gap-2">
-                        <MapPin className="w-3 h-3" /> ENDEREÇO_ENTREGA
+                        <MapPin className="w-3 h-3" /> MODALIDADE & ENDEREÇO
                       </h4>
                       <div className="text-xs text-zinc-400 space-y-1">
-                        <p><span className="text-zinc-600 uppercase font-black mr-2">LOGRADOURO:</span> {selectedOrder.location.street}, {selectedOrder.location.number}</p>
-                        <p><span className="text-zinc-600 uppercase font-black mr-2">BAIRRO:</span> {selectedOrder.location.neighborhood}</p>
-                        {selectedOrder.location.complement && <p><span className="text-zinc-600 uppercase font-black mr-2">COMPLEMENTO:</span> {selectedOrder.location.complement}</p>}
-                        <p><span className="text-zinc-600 uppercase font-black mr-2">CIDADE:</span> {selectedOrder.location.city} - {selectedOrder.location.state}</p>
+                        <p><span className="text-zinc-600 uppercase font-black mr-2">TIPO:</span> {selectedOrder.deliveryType === 'pickup' ? '🏢 Levantamento na Loja' : '🛵 Entrega ao Domicílio'}</p>
+                        <p><span className="text-zinc-600 uppercase font-black mr-2">BAIRRO:</span> {selectedOrder.location.neighborhood || 'N/A'}</p>
+                        <p><span className="text-zinc-600 uppercase font-black mr-2">CIDADE:</span> {selectedOrder.location.city || 'Luanda'}</p>
+                        <p><span className="text-zinc-600 uppercase font-black mr-2">AGENDAMENTO:</span> {selectedOrder.deliveryDate} [{selectedOrder.deliverySlot}]</p>
+                        {selectedOrder.notes && (
+                          <p><span className="text-zinc-600 uppercase font-black mr-2">OBSERVAÇÃO:</span> {selectedOrder.notes}</p>
+                        )}
                       </div>
                    </section>
+
+                   {selectedOrder.paymentProof && (
+                     <section className="space-y-2 pt-2 border-t border-zinc-900">
+                       <h4 className="text-[10px] font-black text-green-400 uppercase tracking-widest flex items-center gap-2">
+                         <CheckCircle2 className="w-3 h-3 text-green-400" /> COMPROVATIVO DE PAGAMENTO
+                       </h4>
+                       <div className="rounded-xl overflow-hidden border border-zinc-800 bg-zinc-900/80 p-2 group relative">
+                         <img 
+                           src={selectedOrder.paymentProof} 
+                           alt="Comprovativo" 
+                           className="w-full h-32 object-contain rounded cursor-pointer hover:scale-105 transition-transform" 
+                           onClick={() => window.open(selectedOrder.paymentProof, '_blank')}
+                         />
+                         <p className="text-[8px] font-bold text-center text-zinc-500 mt-1 uppercase">Clique para abrir imagem original</p>
+                       </div>
+                     </section>
+                   )}
 
                    <section className="space-y-3 pt-4 border-t border-zinc-900">
                       <h4 className="text-[10px] font-black text-gamer-accent uppercase tracking-widest flex items-center gap-2">
@@ -1766,16 +1801,16 @@ function AdminPanel({
                         <div key={idx} className="flex justify-between p-3 bg-zinc-900/50 rounded-lg border border-zinc-800">
                            <div>
                               <p className="text-[11px] font-bold text-zinc-200">{item.name}</p>
-                              <p className="text-[10px] text-zinc-500">{item.quantity} unidade(s) @ R$ {(item.price || 0).toFixed(2)}</p>
+                              <p className="text-[10px] text-zinc-500">{item.quantity} un @ {(item.price || 0).toLocaleString('pt-AO')} Kz</p>
                            </div>
-                           <p className="text-xs font-mono font-bold text-zinc-100">R$ {((item.price || 0) * (item.quantity || 0)).toFixed(2)}</p>
+                           <p className="text-xs font-mono font-bold text-zinc-100">{((item.price || 0) * (item.quantity || 0)).toLocaleString('pt-AO')} Kz</p>
                         </div>
                       ))}
                    </div>
                    <div className="mt-6 pt-6 border-t border-zinc-900">
                       <div className="flex justify-between items-center mb-4">
                          <span className="text-[10px] font-black text-zinc-500 uppercase tracking-widest">TOTAL_FINAL</span>
-                         <span className="text-2xl font-black text-gamer-accent tracking-tighter uppercase">R$ {(selectedOrder.total || 0).toFixed(2)}</span>
+                         <span className="text-2xl font-black text-gamer-accent tracking-tighter uppercase">{(selectedOrder.total || 0).toLocaleString('pt-AO')} Kz</span>
                       </div>
                       <button 
                          onClick={() => {
@@ -1820,7 +1855,7 @@ function AdminPanel({
                   </div>
                   <div className="flex-1 min-w-0">
                     <h4 className="text-xs font-bold text-zinc-100 truncate">{p.name}</h4>
-                    <p className="text-[10px] font-mono text-gamer-accent">R$ {p.price.toFixed(2)}</p>
+                    <p className="text-[10px] font-mono text-gamer-accent">{p.price.toLocaleString('pt-AO')} Kz</p>
                     <div className="flex items-center gap-2 mt-1">
                       <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${p.stock > 0 ? 'bg-green-500/10 text-green-500' : 'bg-gamer-red/10 text-gamer-red'}`}>
                         {p.stock} UN
@@ -2277,9 +2312,9 @@ function AdminPanel({
             className="grid grid-cols-1 md:grid-cols-3 gap-4"
           >
             {[
-              { label: 'VOLUME_TOTAL_VENDAS', value: `R$ ${(orders.reduce((acc, o) => o.status !== 'cancelled' ? acc + (o.total || 0) : acc, 0) || 0).toFixed(2)}`, accent: 'cyan' },
+              { label: 'VOLUME_TOTAL_VENDAS', value: `${(orders.reduce((acc, o) => o.status !== 'cancelled' ? acc + (o.total || 0) : acc, 0) || 0).toLocaleString('pt-AO')} Kz`, accent: 'cyan' },
               { label: 'OPERAÇÕES_HOJE', value: orders.filter(o => new Date(o.createdAt).toDateString() === new Date().toDateString()).length, accent: 'green' },
-              { label: 'TICKET_MÉDIO_SESSÃO', value: `R$ ${(orders.reduce((acc, o) => acc + (o.total || 0), 0) / (orders.length || 1) || 0).toFixed(2)}`, accent: 'zinc' }
+              { label: 'TICKET_MÉDIO_SESSÃO', value: `${(orders.reduce((acc, o) => acc + (o.total || 0), 0) / (orders.length || 1) || 0).toLocaleString('pt-AO')} Kz`, accent: 'zinc' }
             ].map(stat => (
               <div key={stat.label} className="bg-zinc-900/40 border border-zinc-800 p-6 rounded-xl flex flex-col gap-4 group hover:border-zinc-700 transition-all">
                 <p className="text-[9px] font-black text-zinc-600 tracking-[0.2em]">{stat.label}</p>

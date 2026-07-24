@@ -30,7 +30,7 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart }) => {
   const handleShare = async () => {
     const shareData = {
       title: product.name,
-      text: `Olha só esse hardware na Arena Gamer: ${product.name} - R$ ${product.price.toFixed(2)}`,
+      text: `Olha só esse hardware na Arena Gamer: ${product.name} - ${product.price.toLocaleString('pt-AO')} Kz`,
       url: window.location.href,
     };
 
@@ -143,10 +143,10 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart }) => {
           <div className="flex flex-col">
             <span className="text-[8px] font-black text-zinc-600 uppercase tracking-[0.2em] mb-1">Unit Price</span>
             <div className="flex items-baseline gap-1">
-              <span className="text-[10px] font-black text-gamer-accent/50 uppercase">R$</span>
-              <span className="text-2xl font-mono font-black text-gamer-accent tracking-tighter drop-shadow-[0_0_10px_rgba(34,211,238,0.3)]">
-                {product.price.toFixed(2)}
+              <span className="text-xl font-mono font-black text-gamer-accent tracking-tighter drop-shadow-[0_0_10px_rgba(34,211,238,0.3)]">
+                {product.price.toLocaleString('pt-AO')}
               </span>
+              <span className="text-[10px] font-black text-gamer-accent/70 uppercase">Kz</span>
             </div>
           </div>
           

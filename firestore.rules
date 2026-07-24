@@ -59,15 +59,23 @@ service cloud.firestore {
     match /orders/{orderId} {
       function isValidOrder(o) {
         return o.customerName is string && o.customerName.size() > 0 && o.customerName.size() <= 100 &&
-               o.phone is string && o.phone.size() >= 8 && o.phone.size() <= 25 &&
+               o.phone is string && o.phone.size() >= 3 && o.phone.size() <= 30 &&
                o.total is number && o.total >= 0 && o.total < 10000000 &&
                o.deliveryDate is string && o.deliveryDate.size() > 0 && o.deliveryDate.size() <= 60 &&
-               o.deliverySlot in ['09h-12h', '14h-18h'] &&
-               o.paymentMethod in ['cash', 'express'] &&
+               o.deliverySlot in ['09h-12h', '14h-18h', '18h-21h'] &&
+               o.paymentMethod in ['cash', 'express', 'iban', 'mcx_ref'] &&
                o.status in ['pending', 'confirmado', 'shipped', 'delivered', 'cancelled'] &&
-               o.neighborhood is string && o.neighborhood.size() <= 120 &&
-               o.city is string && o.city.size() <= 120 &&
+               (!('neighborhood' in o) || (o.neighborhood is string && o.neighborhood.size() <= 120)) &&
+               (!('city' in o) || (o.city is string && o.city.size() <= 120)) &&
+               (!('location' in o) || o.location is map) &&
                o.createdAt is number &&
+               (!('deliveryType' in o) || o.deliveryType in ['delivery', 'pickup']) &&
+               (!('deliveryFee' in o) || o.deliveryFee is number) &&
+               (!('items' in o) || o.items is list) &&
+               (!('userId' in o) || o.userId is string || o.userId == null) &&
+               (!('paymentProof' in o) || (o.paymentProof is string && o.paymentProof.size() <= 2000000)) &&
+               (!('paymentRef' in o) || (o.paymentRef is string && o.paymentRef.size() <= 200)) &&
+               (!('notes' in o) || (o.notes is string && o.notes.size() <= 1000)) &&
                (!('updatedAt' in o) || o.updatedAt is number) &&
                (!('driverCoords' in o) || (o.driverCoords.lat is number && o.driverCoords.lng is number));
       }
@@ -75,15 +83,17 @@ service cloud.firestore {
       // Guest or Auth User can create (Arena allowing anonymous checkouts)
       allow create: if isValidId(orderId) && isValidOrder(incoming()) && 
                     incoming().status == 'pending' &&
-                    (incoming().userId == null || (isSignedIn() && incoming().userId == request.auth.uid));
+                    (incoming().userId == null || incoming().userId == 'guest' || (isSignedIn() && incoming().userId == request.auth.uid));
       
       // Secure List Access: Forces client to filter by userId or fail
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow get: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
       
       allow update: if isValidId(orderId) && (
-        // Action: Admin Status Transition
-        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'deliverySlot', 'deliveryDate', 'driverCoords'])) ||
+        // Action: Admin Status Transition or User Payment Proof Attachment
+        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'deliverySlot', 'deliveryDate', 'driverCoords', 'paymentProof', 'paymentRef', 'notes'])) ||
+        // Action: User Payment Proof update
+        (isOwner(existing().userId) && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['paymentProof', 'paymentRef', 'updatedAt'])) ||
         // Action: User Cancellation
         (isOwner(existing().userId) && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
       );
@@ -139,6 +149,32 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'type', 'image', 'price', 'active', 'updatedAt'])
       );
       allow delete: if isAdmin() && isValidId(pubId);
+    }
+
+    // --- COMMENTS ---
+    match /comments/{commentId} {
+      function isValidComment(c) {
+        return c.targetId is string && c.targetId.size() > 0 && c.targetId.size() <= 128 &&
+               c.userName is string && c.userName.size() > 0 && c.userName.size() <= 100 &&
+               c.text is string && c.text.size() > 0 && c.text.size() <= 1000 &&
+               c.createdAt is number &&
+               (!('userAvatar' in c) || (c.userAvatar is string && c.userAvatar.size() <= 1500000));
+      }
+      allow read: if true;
+      allow create: if isValidId(commentId) && isValidComment(incoming());
+      allow delete: if isAdmin() || (isSignedIn() && existing().userName == request.auth.email);
+    }
+
+    // --- LIKES ---
+    match /likes/{likeId} {
+      function isValidLike(l) {
+        return l.targetId is string && l.targetId.size() > 0 && l.targetId.size() <= 128 &&
+               l.userId is string && l.userId.size() > 0 && l.userId.size() <= 128 &&
+               l.createdAt is number;
+      }
+      allow read: if true;
+      allow create: if isValidId(likeId) && isValidLike(incoming());
+      allow delete: if isValidId(likeId);
     }
   }
 }

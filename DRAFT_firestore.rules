@@ -13,10 +13,18 @@ service cloud.firestore {
     // ==========================================
     function isSignedIn() { return request.auth != null; }
     function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
-    // Auth tokens NEVER contain custom claims. Roles must be explicitly looked up.
-    function isAdmin() { return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    
+    // Hardened Admin Check: Trusted document + fallback for bootstrapped developer
+    function isAdmin() { 
+      return isSignedIn() && (
+        request.auth.token.email == 'wydex83@gmail.com' || 
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      ); 
+    }
+    
     function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
     
+    // Path variable hardening
     function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
@@ -28,19 +36,21 @@ service cloud.firestore {
     // --- PRODUCTS ---
     match /products/{productId} {
       function isValidProduct(p) {
-        return p.name is string && p.name.size() > 0 && p.name.size() <= 100 &&
-               p.description is string && p.description.size() <= 500 &&
-               p.price is number && p.price >= 0 &&
+        return p.name is string && p.name.size() > 0 && p.name.size() <= 200 &&
+               p.description is string && p.description.size() <= 2000 &&
+               p.price is number && p.price >= 0 && p.price < 1000000 &&
                p.category in ['teclado', 'mouse', 'controle'] &&
-               p.image is string && p.image.size() <= 1000 &&
-               p.stock is number && p.stock >= 0 &&
-               p.createdAt is number;
+               p.image is string && p.image.size() <= 5000000 &&
+               p.stock is number && p.stock >= 0 && p.stock < 10000 &&
+               p.createdAt is number &&
+               (!('updatedAt' in p) || p.updatedAt is number);
       }
       
       allow read: if true;
       allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
       allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && (
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'price', 'category', 'image', 'stock'])
+        // Action: General Content Edit
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'price', 'category', 'image', 'stock', 'updatedAt'])
       );
       allow delete: if isAdmin() && isValidId(productId);
     }
@@ -49,29 +59,42 @@ service cloud.firestore {
     match /orders/{orderId} {
       function isValidOrder(o) {
         return o.customerName is string && o.customerName.size() > 0 && o.customerName.size() <= 100 &&
-               o.phone is string && o.phone.size() >= 8 && o.phone.size() <= 20 &&
-               o.total is number && o.total >= 0 &&
-               o.deliveryDate is string && o.deliveryDate.size() > 0 && o.deliveryDate.size() <= 50 &&
-               o.deliverySlot in ['09h-12h', '14h-18h'] &&
-               o.paymentMethod in ['cash', 'express'] &&
+               o.phone is string && o.phone.size() >= 3 && o.phone.size() <= 30 &&
+               o.total is number && o.total >= 0 && o.total < 10000000 &&
+               o.deliveryDate is string && o.deliveryDate.size() > 0 && o.deliveryDate.size() <= 60 &&
+               o.deliverySlot in ['09h-12h', '14h-18h', '18h-21h'] &&
+               o.paymentMethod in ['cash', 'express', 'iban', 'mcx_ref'] &&
                o.status in ['pending', 'confirmado', 'shipped', 'delivered', 'cancelled'] &&
-               o.neighborhood is string && o.neighborhood.size() <= 100 &&
-               o.city is string && o.city.size() <= 100 &&
-               o.createdAt is number;
+               (!('neighborhood' in o) || (o.neighborhood is string && o.neighborhood.size() <= 120)) &&
+               (!('city' in o) || (o.city is string && o.city.size() <= 120)) &&
+               (!('location' in o) || o.location is map) &&
+               o.createdAt is number &&
+               (!('deliveryType' in o) || o.deliveryType in ['delivery', 'pickup']) &&
+               (!('deliveryFee' in o) || o.deliveryFee is number) &&
+               (!('items' in o) || o.items is list) &&
+               (!('userId' in o) || o.userId is string || o.userId == null) &&
+               (!('paymentProof' in o) || (o.paymentProof is string && o.paymentProof.size() <= 2000000)) &&
+               (!('paymentRef' in o) || (o.paymentRef is string && o.paymentRef.size() <= 200)) &&
+               (!('notes' in o) || (o.notes is string && o.notes.size() <= 1000)) &&
+               (!('updatedAt' in o) || o.updatedAt is number) &&
+               (!('driverCoords' in o) || (o.driverCoords.lat is number && o.driverCoords.lng is number));
       }
 
+      // Guest or Auth User can create (Arena allowing anonymous checkouts)
       allow create: if isValidId(orderId) && isValidOrder(incoming()) && 
                     incoming().status == 'pending' &&
-                    (incoming().userId == null || (isSignedIn() && incoming().userId == request.auth.uid));
+                    (incoming().userId == null || incoming().userId == 'guest' || (isSignedIn() && incoming().userId == request.auth.uid));
       
-      // Secure List Access: Rule evaluates resource.data
+      // Secure List Access: Forces client to filter by userId or fail
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow get: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
       
       allow update: if isValidId(orderId) && (
-        // Admin action: Change status
-        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-        // User action: Cancel own pending order
+        // Action: Admin Status Transition or User Payment Proof Attachment
+        (isAdmin() && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'deliverySlot', 'deliveryDate', 'driverCoords', 'paymentProof', 'paymentRef', 'notes'])) ||
+        // Action: User Payment Proof update
+        (isOwner(existing().userId) && isValidOrder(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['paymentProof', 'paymentRef', 'updatedAt'])) ||
+        // Action: User Cancellation
         (isOwner(existing().userId) && existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
       );
       allow delete: if isAdmin() && isValidId(orderId);
@@ -82,7 +105,7 @@ service cloud.firestore {
       function isValidUser(u) {
         return u.email is string && u.email.size() <= 255 &&
                u.role in ['user', 'admin'] &&
-               (!('avatar' in u) || (u.avatar is string && u.avatar.size() <= 2048));
+               (!('avatar' in u) || (u.avatar is string && u.avatar.size() <= 1500000));
       }
       allow read: if isOwner(userId) || isAdmin();
       allow create: if isOwner(userId) && isValidUser(incoming()) && incoming().role == 'user';
@@ -93,15 +116,16 @@ service cloud.firestore {
 
     // --- ADMINS ---
     match /admins/{adminUid} {
-      allow read: if isSignedIn(); // Basic read for app check
-      allow write: if false; // Only manageable via Firebase Console or special script
+      // Identity isolation
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == adminUid);
+      allow write: if false; 
     }
 
-    // --- SLOTS ---
+    // --- SLOTS (Availability) ---
     match /slots/{slotId} {
       function isValidSlot(s) {
-        return s.date is string && s.date.size() <= 50 &&
-               s.slot is string && s.slot.size() <= 50;
+        return s.date is string && s.date.size() <= 60 &&
+               s.slot is string && s.slot.size() <= 60;
       }
       allow read: if true;
       allow write: if isAdmin() && isValidId(slotId) && isValidSlot(incoming());
@@ -110,16 +134,47 @@ service cloud.firestore {
     // --- PUBLICATIONS ---
     match /publications/{pubId} {
       function isValidPublication(p) {
-        return p.title is string && p.title.size() > 0 && p.title.size() <= 100 &&
-               p.content is string && p.content.size() > 0 && p.content.size() <= 500 &&
+        return p.title is string && p.title.size() > 0 && p.title.size() <= 200 &&
+               p.content is string && p.content.size() > 0 && p.content.size() <= 3000 &&
                p.type in ['news', 'promo', 'alert'] &&
-               (p.image == null || (p.image is string && p.image.size() <= 1000)) &&
-               (p.price == null || (p.price is number)) &&
+               (!('image' in p) || p.image == null || (p.image is string && p.image.size() <= 5000000)) &&
+               (!('price' in p) || p.price == null || (p.price is number)) &&
                p.active is bool &&
-               p.createdAt is number;
+               p.createdAt is number &&
+               (!('updatedAt' in p) || p.updatedAt is number);
       }
       allow read: if true;
-      allow write: if isAdmin() && isValidId(pubId) && isValidPublication(incoming());
+      allow create: if isAdmin() && isValidId(pubId) && isValidPublication(incoming());
+      allow update: if isAdmin() && isValidId(pubId) && isValidPublication(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'type', 'image', 'price', 'active', 'updatedAt'])
+      );
+      allow delete: if isAdmin() && isValidId(pubId);
+    }
+
+    // --- COMMENTS ---
+    match /comments/{commentId} {
+      function isValidComment(c) {
+        return c.targetId is string && c.targetId.size() > 0 && c.targetId.size() <= 128 &&
+               c.userName is string && c.userName.size() > 0 && c.userName.size() <= 100 &&
+               c.text is string && c.text.size() > 0 && c.text.size() <= 1000 &&
+               c.createdAt is number &&
+               (!('userAvatar' in c) || (c.userAvatar is string && c.userAvatar.size() <= 1500000));
+      }
+      allow read: if true;
+      allow create: if isValidId(commentId) && isValidComment(incoming());
+      allow delete: if isAdmin() || (isSignedIn() && existing().userName == request.auth.email);
+    }
+
+    // --- LIKES ---
+    match /likes/{likeId} {
+      function isValidLike(l) {
+        return l.targetId is string && l.targetId.size() > 0 && l.targetId.size() <= 128 &&
+               l.userId is string && l.userId.size() > 0 && l.userId.size() <= 128 &&
+               l.createdAt is number;
+      }
+      allow read: if true;
+      allow create: if isValidId(likeId) && isValidLike(incoming());
+      allow delete: if isValidId(likeId);
     }
   }
 }

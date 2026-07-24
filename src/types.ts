@@ -1,5 +1,5 @@
 export type OrderStatus = 'pending' | 'confirmado' | 'shipped' | 'delivered' | 'cancelled';
-export type PaymentMethod = 'cash' | 'express';
+export type PaymentMethod = 'cash' | 'express' | 'iban' | 'mcx_ref';
 export type Category = 'teclado' | 'mouse' | 'controle';
 
 export interface Product {
@@ -24,9 +24,15 @@ export interface Order {
     neighborhood: string;
     city: string;
   };
+  neighborhood?: string;
+  city?: string;
+  deliveryType?: 'delivery' | 'pickup';
   deliveryDate: string; // YYYY-MM-DD
-  deliverySlot: string; // "09h-12h" | "14h-18h"
+  deliverySlot: string; // "09h-12h" | "14h-18h" | "18h-21h"
   paymentMethod: PaymentMethod;
+  paymentProof?: string; // Image base64 or receipt URL
+  paymentRef?: string;   // Multicaixa or Transaction Reference
+  notes?: string;        // Schedule / Delivery instructions
   status: OrderStatus;
   driverCoords?: { lat: number; lng: number };
   deliveryFee: number;
@@ -42,7 +48,7 @@ export interface CartItem {
 
 export interface DeliverySlot {
   date: string;
-  slot: "09h-12h" | "14h-18h";
+  slot: "09h-12h" | "14h-18h" | "18h-21h";
   isOccupied: boolean;
   orderId?: string;
 }
@@ -63,4 +69,20 @@ export interface UserProfile {
   email: string;
   avatar?: string;
   role: 'user' | 'admin';
+}
+
+export interface CommentItem {
+  id: string;
+  targetId: string;
+  userName: string;
+  userAvatar?: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface LikeItem {
+  id: string;
+  targetId: string;
+  userId: string;
+  createdAt: number;
 }

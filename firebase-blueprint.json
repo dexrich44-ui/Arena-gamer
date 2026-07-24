@@ -33,7 +33,7 @@
     },
     "Order": {
       "title": "Customer Order",
-      "description": "Scheduled delivery order.",
+      "description": "Scheduled delivery or pickup order with payment options.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -44,10 +44,14 @@
         "phone": { "type": "string" },
         "neighborhood": { "type": "string" },
         "city": { "type": "string" },
+        "deliveryType": { "type": "string", "enum": ["delivery", "pickup"] },
         "deliveryDate": { "type": "string" },
-        "deliverySlot": { "type": "string", "enum": ["09h-12h", "14h-18h"] },
-        "paymentMethod": { "type": "string", "enum": ["cash", "express"] },
-        "status": { "type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled"] },
+        "deliverySlot": { "type": "string", "enum": ["09h-12h", "14h-18h", "18h-21h"] },
+        "paymentMethod": { "type": "string", "enum": ["cash", "express", "iban", "mcx_ref"] },
+        "paymentProof": { "type": "string" },
+        "paymentRef": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "confirmado", "shipped", "delivered", "cancelled"] },
         "createdAt": { "type": "number" }
       },
       "required": ["customerName", "phone", "deliveryDate", "deliverySlot", "total"]
@@ -71,6 +75,32 @@
         "date": { "type": "string" },
         "slot": { "type": "string" }
       }
+    },
+    "Comment": {
+      "title": "Product Comment",
+      "description": "User comments on publications or products.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "targetId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userAvatar": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["targetId", "userName", "text"]
+    },
+    "Like": {
+      "title": "Product Like",
+      "description": "User likes on publications or products.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "targetId": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["targetId", "userId"]
     }
   },
   "firestore": {
@@ -97,6 +127,14 @@
     "admins/{adminId}": {
       "schema": "User",
       "description": "System administrators list."
+    },
+    "comments/{commentId}": {
+      "schema": "Comment",
+      "description": "Public user comments."
+    },
+    "likes/{likeId}": {
+      "schema": "Like",
+      "description": "Public user likes."
     }
   }
 }
